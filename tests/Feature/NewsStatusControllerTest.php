@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use Google\Cloud\Firestore\CollectionReference;
+use Google\Cloud\Firestore\FieldValue;
+use Google\Cloud\Core\Timestamp;
 use Google\Cloud\Firestore\DocumentReference;
 use Google\Cloud\Firestore\DocumentSnapshot;
 use Google\Cloud\Firestore\FirestoreClient;
@@ -319,7 +321,8 @@ class NewsStatusControllerTest extends TestCase
         string $currentStatus,
         ?string $newStatus,
         string $authorId = 'firebase-uid-prueba',
-        string $actorRole = 'admin'
+        string $actorRole = 'admin',
+        bool $hasPublishedAt = false
     ): void {
         $firestore = $this->app->make(
             FirestoreClient::class
@@ -333,15 +336,23 @@ class NewsStatusControllerTest extends TestCase
             ->once()
             ->andReturn(true);
 
+        $newsData = [
+            'authorId' => $authorId,
+            'status' => $currentStatus,
+            'title' => 'Noticia de prueba BluePass',
+            'content' => 'Contenido válido de una noticia de BluePass.',
+            'summary' => 'Resumen de prueba.',
+        ];
+
+        if ($hasPublishedAt) {
+            $newsData['publishedAt'] = new Timestamp(
+                new \DateTimeImmutable('2026-11-20T12:00:00Z')
+            );
+        }
+
         $snapshot->shouldReceive('data')
             ->once()
-            ->andReturn([
-                'authorId' => $authorId,
-                'status' => $currentStatus,
-                'title' => 'Noticia de prueba BluePass',
-                'content' => 'Contenido válido de una noticia de BluePass.',
-                'summary' => 'Resumen de prueba.',
-            ]);
+            ->andReturn($newsData);
 
         $document = Mockery::mock(
             DocumentReference::class
@@ -404,7 +415,7 @@ class NewsStatusControllerTest extends TestCase
                 ->with(
                     $document,
                     Mockery::on(
-                        function ($updates) use ($newStatus) {
+                        function ($updates) use ($newStatus, $hasPublishedAt) {
                             if (!is_array($updates)) {
                                 return false;
                             }
@@ -423,9 +434,32 @@ class NewsStatusControllerTest extends TestCase
                                 $fields[$update['path']] = $update['value'];
                             }
 
-                            return count($fields) === 2
-                                && ($fields['status'] ?? null) === $newStatus
-                                && isset($fields['updatedAt']);
+                            $requiresPublishedAt =
+                                $newStatus === 'published' &&
+                                !$hasPublishedAt;
+
+                            $expectedCount = $requiresPublishedAt
+                                ? 3
+                                : 2;
+
+                            if (
+                                count($fields) !== $expectedCount ||
+                                ($fields['status'] ?? null) !== $newStatus ||
+                                !isset($fields['updatedAt']) ||
+                                $fields['updatedAt'] != FieldValue::serverTimestamp()
+                            ) {
+                                return false;
+                            }
+
+                            if ($requiresPublishedAt) {
+                                return isset($fields['publishedAt'])
+                                    && $fields['publishedAt'] == FieldValue::serverTimestamp();
+                            }
+
+                            return !array_key_exists(
+                                'publishedAt',
+                                $fields
+                            );
                         }
                     )
                 );
@@ -481,4 +515,28 @@ class NewsStatusControllerTest extends TestCase
                 }
             );
     }
+
+    /**
+     * Conservar la fecha original al volver a publicar.
+     */
+    public function test_republishing_preserves_original_publication_date(): void
+    {
+        $this->mockUser('admin');
+
+        $this->mockNews(
+            'unpublished',
+            'published',
+            'firebase-uid-prueba',
+            'admin',
+            true
+        );
+
+        $this->withToken('token-ficticio')
+            ->patchJson('/api/news/noticia-prueba/status', [
+                'status' => 'published',
+            ])
+            ->assertStatus(200)
+            ->assertJsonPath('news.status', 'published');
+    }
+
 }

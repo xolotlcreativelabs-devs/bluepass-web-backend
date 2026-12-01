@@ -15,7 +15,7 @@ use Throwable;
 class EventCatalogController extends Controller
 {
     /**
-     * Consultar eventos publicados.
+     * Consultar eventos publicados y publicos.
      */
     public function index(
         Request $request,
@@ -23,7 +23,6 @@ class EventCatalogController extends Controller
     ): JsonResponse {
         $parameters = $request->query();
 
-        // Permitir solo los parametros del catalogo.
         $allowed = ['search', 'category', 'page', 'perPage'];
 
         if (array_diff(array_keys($parameters), $allowed)) {
@@ -84,7 +83,6 @@ class EventCatalogController extends Controller
             ? mb_strtolower(trim($data['category']), 'UTF-8')
             : null;
 
-        // Rechazar textos compuestos solo por espacios.
         if (
             ($search !== null && $search === '') ||
             ($category !== null && $category === '')
@@ -95,12 +93,11 @@ class EventCatalogController extends Controller
         }
 
         try {
-            // Consultar solo eventos publicados.
+            // Consultar eventos publicados.
             $query = $firestore
                 ->collection('events')
                 ->where('status', '=', 'published');
 
-            // Conservar el comportamiento original sin filtros.
             $scanLimit = $hasFilters ? 500 : 20;
 
             $documents = $query
@@ -119,10 +116,8 @@ class EventCatalogController extends Controller
 
                 $event = $document->data();
 
-                if (
-                    !is_array($event) ||
-                    ($event['status'] ?? null) !== 'published'
-                ) {
+                // No mostrar eventos privados o no publicados.
+                if (!$this->isPublic($event)) {
                     continue;
                 }
 
@@ -141,7 +136,7 @@ class EventCatalogController extends Controller
                     }
                 }
 
-                // Buscar coincidencias en campos publicos.
+                // Buscar coincidencias en los campos publicos.
                 if ($search !== null) {
                     $searchable = [];
 
@@ -181,7 +176,7 @@ class EventCatalogController extends Controller
                 );
             }
 
-            // Mantener la respuesta original sin parametros.
+            // Conservar la respuesta original sin parametros.
             if (!$hasFilters) {
                 return response()->json([
                     'message' => 'Eventos consultados correctamente.',
@@ -223,7 +218,7 @@ class EventCatalogController extends Controller
     }
 
     /**
-     * Consultar el detalle de un evento publicado.
+     * Consultar el detalle de un evento publico.
      */
     public function show(
         string $id,
@@ -250,10 +245,7 @@ class EventCatalogController extends Controller
 
             $data = $snapshot->data();
 
-            if (
-                !is_array($data) ||
-                ($data['status'] ?? null) !== 'published'
-            ) {
+            if (!$this->isPublic($data)) {
                 return response()->json([
                     'message' => 'El evento no existe.',
                 ], 404);
@@ -279,6 +271,17 @@ class EventCatalogController extends Controller
     }
 
     /**
+     * Comprobar que el evento sea publico.
+     */
+    private function isPublic(mixed $event): bool
+    {
+        return is_array($event) &&
+            ($event['status'] ?? null) === 'published' &&
+            ($event['visibility'] ?? 'public') === 'public' &&
+            ($event['isPrivate'] ?? false) === false;
+    }
+
+    /**
      * Preparar los datos publicos de un evento.
      */
     private function formatEvent(
@@ -298,9 +301,54 @@ class EventCatalogController extends Controller
             'endAt' => $this->formatDate(
                 $data['endAt'] ?? null
             ),
-            'imageUrl' => $data['imageUrl'] ?? null,
+            'imageUrl' => $this->resolveImageUrl($id, $data),
             'status' => 'published',
         ];
+    }
+
+    /**
+     * Obtener la direccion publica de la portada.
+     */
+    private function resolveImageUrl(
+        string $id,
+        array $data
+    ): ?string {
+        $path = $data['imagePath'] ?? null;
+        $mimeType = $data['imageMimeType'] ?? null;
+
+        $prefix = 'events/' . $id . '/cover/';
+
+        if (
+            is_string($path) &&
+            str_starts_with($path, $prefix) &&
+            preg_match(
+                '/^[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)$/D',
+                substr($path, strlen($prefix))
+            ) === 1 &&
+            in_array(
+                $mimeType,
+                ['image/jpeg', 'image/png', 'image/webp'],
+                true
+            )
+        ) {
+            return '/api/events/' . $id
+                . '/public-images/cover';
+        }
+
+        // Conservar imagenes externas HTTPS existentes.
+        $imageUrl = $data['imageUrl'] ?? null;
+
+        if (
+            is_string($imageUrl) &&
+            filter_var($imageUrl, FILTER_VALIDATE_URL) !== false &&
+            strtolower(
+                (string) parse_url($imageUrl, PHP_URL_SCHEME)
+            ) === 'https'
+        ) {
+            return $imageUrl;
+        }
+
+        return null;
     }
 
     /**

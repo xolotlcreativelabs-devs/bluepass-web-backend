@@ -432,7 +432,7 @@ class PastEventController extends Controller
             'endAt' => $this->formatDate(
                 $event['endAt'] ?? null
             ),
-            'imageUrl' => $event['imageUrl'] ?? null,
+            'imageUrl' => $this->resolveImageUrl($id, $event),
             'status' => 'published',
             'isPast' => true,
         ];
@@ -441,6 +441,50 @@ class PastEventController extends Controller
     /**
      * Convertir las fechas de Firestore.
      */
+    /**
+     * Obtener la direccion publica de la portada.
+     */
+    private function resolveImageUrl(
+        string $id,
+        array $event
+    ): ?string {
+        $path = $event['imagePath'] ?? null;
+        $mimeType = $event['imageMimeType'] ?? null;
+
+        $prefix = 'events/' . $id . '/cover/';
+
+        if (
+            is_string($path) &&
+            str_starts_with($path, $prefix) &&
+            preg_match(
+                '/^[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)$/D',
+                substr($path, strlen($prefix))
+            ) === 1 &&
+            in_array(
+                $mimeType,
+                ['image/jpeg', 'image/png', 'image/webp'],
+                true
+            )
+        ) {
+            return '/api/events/' . $id
+                . '/public-images/cover';
+        }
+
+        $imageUrl = $event['imageUrl'] ?? null;
+
+        if (
+            is_string($imageUrl) &&
+            filter_var($imageUrl, FILTER_VALIDATE_URL) !== false &&
+            strtolower(
+                (string) parse_url($imageUrl, PHP_URL_SCHEME)
+            ) === 'https'
+        ) {
+            return $imageUrl;
+        }
+
+        return null;
+    }
+
     private function readDate(
         mixed $value
     ): ?DateTimeImmutable {

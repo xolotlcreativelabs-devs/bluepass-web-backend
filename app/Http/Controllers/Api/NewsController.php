@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Services\AuditLogger;
+use DateTimeInterface;
+use Google\Cloud\Core\Timestamp;
 use Google\Cloud\Firestore\FieldValue;
 use Google\Cloud\Firestore\FirestoreClient;
 use Google\Cloud\Firestore\Transaction;
@@ -222,11 +224,15 @@ class NewsController extends Controller
                     continue;
                 }
 
+                $newsId = $document->id();
+
                 $news[] = [
-                    'id' => $document->id(),
+                    'id' => $newsId,
                     'title' => $data['title'] ?? null,
                     'summary' => $data['summary'] ?? null,
                     'content' => $data['content'] ?? null,
+                    'imageUrl' => $this->resolveImageUrl($newsId, $data),
+                    'publishedAt' => $this->formatDate($data['publishedAt'] ?? null),
                     'status' => 'published',
                 ];
             }
@@ -293,6 +299,8 @@ class NewsController extends Controller
                     'title' => $data['title'] ?? null,
                     'content' => $data['content'] ?? null,
                     'summary' => $data['summary'] ?? null,
+                    'imageUrl' => $this->resolveImageUrl($id, $data),
+                    'publishedAt' => $this->formatDate($data['publishedAt'] ?? null),
                     'status' => 'published',
                 ],
             ], 200);
@@ -537,4 +545,52 @@ class NewsController extends Controller
             ], 500);
         }
     }
+
+    /**
+     * Obtener la direccion publica de la portada.
+     */
+    private function resolveImageUrl(
+        string $id,
+        array $data
+    ): ?string {
+        $path = $data['imagePath'] ?? null;
+        $mimeType = $data['imageMimeType'] ?? null;
+
+        $prefix = 'news/' . $id . '/cover/';
+
+        if (
+            !is_string($path) ||
+            !str_starts_with($path, $prefix) ||
+            !preg_match(
+                '/^[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)$/D',
+                substr($path, strlen($prefix))
+            ) ||
+            !in_array(
+                $mimeType,
+                ['image/jpeg', 'image/png', 'image/webp'],
+                true
+            )
+        ) {
+            return null;
+        }
+
+        return '/api/news/' . $id . '/images/cover';
+    }
+
+    /**
+     * Convertir las fechas de Firestore a ISO 8601.
+     */
+    private function formatDate(mixed $value): ?string
+    {
+        if ($value instanceof Timestamp) {
+            $value = $value->get();
+        }
+
+        if ($value instanceof DateTimeInterface) {
+            return $value->format(DateTimeInterface::ATOM);
+        }
+
+        return null;
+    }
+
 }
