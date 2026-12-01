@@ -176,8 +176,8 @@ class NewsStatusController extends Controller
                         ->collection('audit_logs')
                         ->newDocument();
 
-                    // Actualizar el estado de la noticia.
-                    $transaction->update($document, [
+                    // Preparar los cambios de estado.
+                    $updates = [
                         [
                             'path' => 'status',
                             'value' => $requestedStatus,
@@ -186,7 +186,20 @@ class NewsStatusController extends Controller
                             'path' => 'updatedAt',
                             'value' => FieldValue::serverTimestamp(),
                         ],
-                    ]);
+                    ];
+
+                    // Registrar la fecha de primera publicacion.
+                    if (
+                        $requestedStatus === 'published' &&
+                        empty($news['publishedAt'])
+                    ) {
+                        $updates[] = [
+                            'path' => 'publishedAt',
+                            'value' => FieldValue::serverTimestamp(),
+                        ];
+                    }
+
+                    $transaction->update($document, $updates);
 
                     // Registrar la acción dentro de la misma transacción.
                     $transaction->create(

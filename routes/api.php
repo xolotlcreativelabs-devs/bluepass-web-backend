@@ -13,12 +13,14 @@ use App\Http\Controllers\Api\EventTicketTypeController;
 use App\Http\Controllers\Api\FavoriteController;
 use App\Http\Controllers\Api\HelpController;
 use App\Http\Controllers\Api\NewsController;
+use App\Http\Controllers\Api\NewsImageController;
 use App\Http\Controllers\Api\NewsStatusController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\OrderQueryController;
 use App\Http\Controllers\Api\OrderReceiptController;
 use App\Http\Controllers\Api\PasswordResetController;
 use App\Http\Controllers\Api\PastEventController;
+use App\Http\Controllers\Api\PublicEventImageController;
 use App\Http\Controllers\Api\PurchaseNotificationController;
 use App\Http\Controllers\Api\RegisterCustomerController;
 use App\Http\Controllers\Api\ReviewController;
@@ -126,6 +128,18 @@ Route::middleware('throttle:bluepass-api')->group(function () {
     Route::get(
         '/events/{id}/availability',
         [EventAvailabilityController::class, 'index']
+    );
+
+    // Consultar portada y galeria de eventos publicos.
+    Route::get(
+        '/events/{id}/public-images',
+        [PublicEventImageController::class, 'index']
+    );
+
+    // Descargar una imagen de un evento publico.
+    Route::get(
+        '/events/{id}/public-images/{imageId}',
+        [PublicEventImageController::class, 'show']
     );
 });
 
@@ -282,6 +296,12 @@ Route::middleware('throttle:bluepass-api')->group(function () {
         [NewsController::class, 'index']
     );
 
+    // Consultar la portada de una noticia publicada.
+    Route::get(
+        '/news/{id}/images/cover',
+        [NewsImageController::class, 'show']
+    );
+
     Route::get(
         '/news/{id}',
         [NewsController::class, 'show']
@@ -317,6 +337,12 @@ Route::middleware([
     Route::get(
         '/admin/support/requests/{id}',
         [AdminSupportRequestController::class, 'show']
+    );
+
+    // Subir o reemplazar la portada de una noticia.
+    Route::post(
+        '/news/{id}/images/cover',
+        [NewsImageController::class, 'uploadCover']
     );
 
     // Crear una noticia.

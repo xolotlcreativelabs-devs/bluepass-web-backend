@@ -79,6 +79,8 @@ class AuditLogger
             'endDate',
             'status',
             'imageUrl',
+            'imagePath',
+            'imageMimeType',
             'images',
         ];
 
