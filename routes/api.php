@@ -260,6 +260,18 @@ Route::middleware([
         [TicketPrintController::class, 'show']
     );
 
+    // Consultar la elegibilidad del comprador para resenar.
+    Route::get(
+        '/events/{id}/reviews/eligibility',
+        [ReviewController::class, 'eligibility']
+    );
+
+    // Consultar la resena propia del comprador.
+    Route::get(
+        '/events/{id}/reviews/me',
+        [ReviewController::class, 'me']
+    );
+
     // Publicar una resena despues del evento.
     Route::post(
         '/events/{id}/reviews',
