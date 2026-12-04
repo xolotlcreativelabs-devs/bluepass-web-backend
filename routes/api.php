@@ -375,3 +375,11 @@ Route::middleware([
         [NewsStatusController::class, 'update']
     );
 });
+// Gestion administrativa de usuarios.
+require __DIR__ . '/admin_users.php';
+
+// Perfil exclusivo del vendedor.
+require __DIR__ . '/seller_profile.php';
+
+// Personal de acceso a eventos.
+require __DIR__ . '/event_staff.php';
