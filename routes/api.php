@@ -383,3 +383,6 @@ require __DIR__ . '/seller_profile.php';
 
 // Personal de acceso a eventos.
 require __DIR__ . '/event_staff.php';
+
+// Indicadores y reportes.
+require __DIR__ . '/reports.php';
