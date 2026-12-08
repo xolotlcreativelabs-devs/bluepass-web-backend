@@ -386,3 +386,6 @@ require __DIR__ . '/event_staff.php';
 
 // Indicadores y reportes.
 require __DIR__ . '/reports.php';
+
+ // Perfil público del vendedor y equipo autorizado.
+require __DIR__ . '/seller_directory.php';
