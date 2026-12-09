@@ -39,7 +39,8 @@ class MultiTicketIssuanceService
      */
     public function issueForVerifiedPayment(
         string $orderId,
-        string $paymentReference
+        string $paymentReference,
+        ?array $presentialPayment = null
     ): array {
         if (!$this->validId($orderId)) {
             throw new InvalidArgumentException(
@@ -79,14 +80,16 @@ class MultiTicketIssuanceService
                         $orderDocument,
                         $paymentDocument,
                         $orderId,
-                        $paymentReference
+                        $paymentReference,
+                        $presentialPayment
                     ): array {
                         return $this->processTransaction(
                             $transaction,
                             $orderDocument,
                             $paymentDocument,
                             $orderId,
-                            $paymentReference
+                            $paymentReference,
+                            $presentialPayment
                         );
                     }
                 );
@@ -131,7 +134,8 @@ class MultiTicketIssuanceService
         $orderDocument,
         $paymentDocument,
         string $orderId,
-        string $paymentReference
+        string $paymentReference,
+        ?array $presentialPayment = null
     ): array {
         // Consultar primero el pedido y la referencia.
         $orderSnapshot = $transaction->snapshot(
@@ -169,6 +173,22 @@ class MultiTicketIssuanceService
                     'La referencia de pago ya pertenece a otro pedido.'
                 );
             }
+        }
+
+        // Autorizar el cobro presencial dentro de la transaccion.
+        $authorizedPresentialPayment = null;
+
+        if ($presentialPayment !== null) {
+            $authorizedPresentialPayment = app(
+                PresentialPaymentService::class
+            )->authorize(
+                $transaction,
+                $this->firestore,
+                $orderId,
+                $order,
+                $paymentReference,
+                $presentialPayment
+            );
         }
 
         // Una confirmacion repetida no debe emitir
@@ -414,6 +434,15 @@ class MultiTicketIssuanceService
             mb_strlen($buyerName) <= 150;
 
         $timestamp = new Timestamp($now);
+
+        // Registrar el cobro autorizado junto con la emision.
+        if ($authorizedPresentialPayment !== null) {
+            app(PresentialPaymentService::class)->persist(
+                $transaction,
+                $authorizedPresentialPayment,
+                $timestamp
+            );
+        }
 
         // Registrar el identificador del pago.
         $transaction->create(

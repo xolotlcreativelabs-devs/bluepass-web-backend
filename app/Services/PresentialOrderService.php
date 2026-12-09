@@ -168,6 +168,28 @@ class PresentialOrderService
                     return $this->failure(404, 'El evento no existe.');
                 }
 
+                // Comprobar los permisos de venta presencial.
+                if (!PresentialPaymentService::sellerAllowed($seller)) {
+                    return $this->failure(
+                        403,
+                        'El vendedor no tiene permiso para realizar ventas presenciales.'
+                    );
+                }
+
+                $settings = PresentialPaymentService::eventSettings(
+                    $event
+                );
+
+                if (
+                    !$settings['enabled'] ||
+                    (!$settings['cash'] && !$settings['externalTerminal'])
+                ) {
+                    return $this->failure(
+                        409,
+                        'Las ventas presenciales no estan habilitadas.'
+                    );
+                }
+
                 $buyer = $buyerSnapshot->exists()
                     ? $buyerSnapshot->data()
                     : null;

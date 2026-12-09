@@ -114,6 +114,8 @@ class SalesReportService
         $records = [];
         $eventCache = [];
 
+        $manualPaymentReports = new PresentialPaymentReportService();
+
         $query = $firestore->collection('orders');
 
         // Reducir la consulta mediante el evento solicitado.
@@ -201,6 +203,24 @@ class SalesReportService
                 $now
             );
 
+            // Comprobar los nuevos registros de cobro manual.
+            $paymentDetails = null;
+
+            if (
+                $paymentStatus === 'confirmed' &&
+                $manualPaymentReports->requiresPaymentRecord($order)
+            ) {
+                $paymentDetails = $manualPaymentReports->details(
+                    $firestore,
+                    $document->id(),
+                    $order
+                );
+
+                if ($paymentDetails === null) {
+                    $paymentStatus = 'inconsistent';
+                }
+            }
+
             // Los pagos utilizan la fecha correspondiente
             // segun la evidencia registrada.
             if (
@@ -256,12 +276,18 @@ class SalesReportService
                 continue;
             }
 
-            $records[] = $this->formatRecord(
+            $record = $this->formatRecord(
                 $document->id(),
                 $order,
                 $orderStatus,
                 $paymentStatus
             );
+
+            if ($paymentDetails !== null) {
+                $record['paymentDetails'] = $paymentDetails;
+            }
+
+            $records[] = $record;
         }
 
         // Volver a comprobar la autorizacion del evento.
