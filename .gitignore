@@ -1,4 +1,3 @@
-
 /.phpunit.cache
 /node_modules
 /public/build
@@ -7,19 +6,9 @@
 /storage/*.key
 /storage/pail
 /vendor
-
-# Archivos de configuracion local
 .env
 .env.backup
 .env.production
-
-# Credenciales de Firebase
-/storage/firebase/*.json
-
-# Registros de Firebase Emulator
-/firebase-debug.log
-/firestore-debug.log
-
 .phpactor.json
 .phpunit.result.cache
 Homestead.json
