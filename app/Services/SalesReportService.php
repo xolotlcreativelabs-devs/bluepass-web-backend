@@ -591,7 +591,7 @@ class SalesReportService
             ) ? $order['sellerId'] : null,
             'channel' => in_array(
                 $channel,
-                ['online', 'web', 'app'],
+                ['online', 'web', 'app', 'presencial'],
                 true
             ) ? $channel : null,
             'orderStatus' => $orderStatus,

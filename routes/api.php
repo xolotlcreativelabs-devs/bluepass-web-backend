@@ -389,3 +389,6 @@ require __DIR__ . '/reports.php';
 
  // Perfil público del vendedor y equipo autorizado.
 require __DIR__ . '/seller_directory.php';
+
+// Pedidos presenciales.
+require __DIR__ . '/presential_orders.php';
