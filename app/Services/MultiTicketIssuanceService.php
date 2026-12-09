@@ -517,6 +517,50 @@ class MultiTicketIssuanceService
             );
         }
 
+        // Registrar la emision de pedidos presenciales.
+        if (($order['channel'] ?? null) === 'presencial') {
+            $sellerId = $order['sellerId'] ?? null;
+
+            if (
+                !$this->validId($sellerId) ||
+                ($order['createdBy'] ?? null) !== $sellerId
+            ) {
+                throw new RuntimeException(
+                    'El pedido presencial no tiene un vendedor valido.'
+                );
+            }
+
+            $auditDocument = $this->firestore
+                ->collection('audit_logs')
+                ->document(
+                    hash(
+                        'sha256',
+                        'presential-issued:' . $orderId
+                    )
+                );
+
+            $transaction->create($auditDocument, [
+                'action' => 'issued',
+                'resourceType' => 'orders',
+                'resourceId' => $orderId,
+                'actorId' => 'system',
+                'actorRole' => 'system',
+                'sellerId' => $sellerId,
+                'eventId' => $eventId,
+                'channel' => 'presencial',
+                'previousStatus' => 'pending',
+                'newStatus' => 'paid',
+                'ticketCount' => $quantity,
+                'changedFields' => [
+                    'status',
+                    'paidAt',
+                    'paymentReference',
+                    'issuedTicketIds',
+                ],
+                'createdAt' => $timestamp,
+            ]);
+        }
+
         // Registrar la notificacion sin duplicarla.
         $this->notificationService
             ->createConfirmedPurchase(
