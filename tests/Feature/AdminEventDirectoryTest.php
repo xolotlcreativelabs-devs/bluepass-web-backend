@@ -233,6 +233,7 @@ class AdminEventDirectoryTest extends TestCase
             'draft',
             'published',
             'cancelled',
+            'unpublished',
         ] as $status) {
             $expected[] = $this->createEvent(
                 changes: [
@@ -244,7 +245,7 @@ class AdminEventDirectoryTest extends TestCase
         $response = $this->getJson(
             $this->sellerUrl()
         )->assertStatus(200)
-            ->assertJsonPath('count', 3);
+            ->assertJsonPath('count', 4);
 
         $received = array_column(
             $response->json('events'),
@@ -404,6 +405,74 @@ class AdminEventDirectoryTest extends TestCase
         )->assertStatus(200)
             ->assertJsonPath('count', 1)
             ->assertJsonPath('events.0.id', $draft);
+    }
+
+    public function test_directory_can_filter_unpublished_events(): void
+    {
+        $this->authenticate();
+
+        $unpublished = $this->createEvent(
+            changes: [
+                'status' => 'unpublished',
+            ]
+        );
+
+        foreach (['draft', 'published', 'cancelled'] as $status) {
+            $this->createEvent(
+                changes: [
+                    'status' => $status,
+                ]
+            );
+        }
+
+        $this->getJson(
+            $this->directoryUrl([
+                'search' => $this->prefix,
+                'status' => 'unpublished',
+            ])
+        )->assertStatus(200)
+            ->assertJsonPath('count', 1)
+            ->assertJsonPath('events.0.id', $unpublished)
+            ->assertJsonPath('events.0.status', 'unpublished');
+    }
+
+    public function test_seller_directory_can_filter_unpublished_events(): void
+    {
+        $this->authenticate();
+
+        $unpublished = $this->createEvent(
+            changes: [
+                'status' => 'unpublished',
+                'visibility' => 'private',
+            ]
+        );
+
+        foreach (['draft', 'published', 'cancelled'] as $status) {
+            $this->createEvent(
+                changes: [
+                    'status' => $status,
+                ]
+            );
+        }
+
+        $otherSeller = $this->createUser('seller');
+
+        $this->createEvent(
+            $otherSeller,
+            [
+                'status' => 'unpublished',
+            ]
+        );
+
+        $this->getJson(
+            $this->sellerUrl(filters: [
+                'status' => 'unpublished',
+            ])
+        )->assertStatus(200)
+            ->assertJsonPath('count', 1)
+            ->assertJsonPath('events.0.id', $unpublished)
+            ->assertJsonPath('events.0.status', 'unpublished')
+            ->assertJsonPath('events.0.visibility', 'private');
     }
 
     public function test_search_matches_event_name(): void

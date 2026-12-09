@@ -21,6 +21,7 @@ class AdminEventDirectoryController extends Controller
         'draft',
         'published',
         'cancelled',
+        'unpublished',
     ];
 
     /**
