@@ -291,7 +291,8 @@ class PurchaseEmailConcurrencyTest extends TestCase
             array_filter(
                 $results,
                 fn (array $result): bool =>
-                    $result['status'] === 'accepted'
+                    $result['status'] === 'accepted' &&
+                    $result['sentCount'] === 1
             )
         );
 
