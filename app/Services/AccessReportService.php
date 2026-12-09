@@ -180,7 +180,8 @@ class AccessReportService
                         $eventOwner,
                         $now,
                         $orderCache,
-                        $scanned
+                        $scanned,
+                        ($filters['strictScanner'] ?? false) === true
                     );
                 }
 
@@ -371,7 +372,8 @@ class AccessReportService
         mixed $eventOwner,
         DateTimeImmutable $now,
         array &$orderCache,
-        int &$scanned
+        int &$scanned,
+        bool $strictScanner = false
     ): string {
         if (
             !$this->validId($ticketId) ||
@@ -479,6 +481,20 @@ class AccessReportService
             return 'inconsistentTickets';
         }
 
+        if (
+            $strictScanner &&
+            !$this->validateScannerTicket(
+                $firestore,
+                $ticketId,
+                $ticket,
+                $order,
+                $orderCache,
+                $scanned
+            )
+        ) {
+            return 'inconsistentTickets';
+        }
+
         $issuedAt = $this->readTimestamp(
             $ticket['issuedAt'] ?? null
         );
@@ -536,6 +552,114 @@ class AccessReportService
     /**
      * Comprobar que el tipo pertenezca al pedido.
      */
+
+    /**
+     * Aplicar los criterios de integridad del escaner.
+     */
+    private function validateScannerTicket(
+        FirestoreClient $firestore,
+        string $ticketId,
+        array $ticket,
+        array $order,
+        array &$orderCache,
+        int &$scanned
+    ): bool {
+        $orderId = $ticket['orderId'];
+        $position = $ticket['position'];
+        $quantity = $order['quantity'];
+        $typeId = $ticket['ticketTypeId'];
+
+        $generator = new TicketIdGenerator();
+
+        if (
+            $generator->generate(
+                $orderId,
+                $position
+            ) !== $ticketId ||
+            $generator->generateForOrder(
+                $orderId,
+                $quantity
+            ) !== $order['issuedTicketIds']
+        ) {
+            return false;
+        }
+
+        try {
+            $items = (new ReservationItems())
+                ->fromReservation($order);
+        } catch (InvalidArgumentException $exception) {
+            return false;
+        }
+
+        $expectedTypes = [];
+
+        foreach ($items as $item) {
+            for ($i = 0; $i < $item['quantity']; $i++) {
+                $expectedTypes[] = $item['ticketTypeId'];
+            }
+        }
+
+        if (
+            count($expectedTypes) !== $quantity ||
+            ($expectedTypes[$position - 1] ?? null) !== $typeId
+        ) {
+            return false;
+        }
+
+        if (
+            array_key_exists('ticketTypeId', $order) &&
+            (
+                count($items) !== 1 ||
+                $order['ticketTypeId'] !== $typeId
+            )
+        ) {
+            return false;
+        }
+
+        $qrHash = $ticket['qrTokenHash'] ?? null;
+
+        if (
+            !is_string($qrHash) ||
+            preg_match('/\A[a-f0-9]{64}\z/', $qrHash) !== 1
+        ) {
+            return false;
+        }
+
+        $reference = $order['paymentReference'] ?? null;
+
+        if (
+            !is_string($reference) ||
+            preg_match(
+                '/\A[A-Za-z0-9._-]{8,128}\z/',
+                $reference
+            ) !== 1
+        ) {
+            return false;
+        }
+
+        // Consultar la referencia una sola vez por pedido.
+        $cacheKey = 'payment:' . $orderId;
+
+        if (!array_key_exists($cacheKey, $orderCache)) {
+            $this->registerRead($scanned);
+
+            $snapshot = $firestore
+                ->collection('paymentReferences')
+                ->document(hash('sha256', $reference))
+                ->snapshot();
+
+            $payment = $snapshot->exists()
+                ? $snapshot->data()
+                : [];
+
+            $orderCache[$cacheKey] =
+                ($payment['orderId'] ?? null) === $orderId &&
+                ($payment['paymentReference'] ?? null) === $reference;
+        }
+
+        return $orderCache[$cacheKey] === true;
+    }
+
     private function orderContainsType(
         array $order,
         string $typeId

@@ -392,3 +392,6 @@ require __DIR__ . '/seller_directory.php';
 
 // Pedidos presenciales.
 require __DIR__ . '/presential_orders.php';
+
+// Validacion QR y conteos de acceso.
+require __DIR__ . '/ticket_access.php';
