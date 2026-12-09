@@ -14,13 +14,6 @@ use Throwable;
 
 class AuthController extends Controller
 {
-    private const VALID_ROLES = [
-        'customer',
-        'seller',
-        'staff',
-        'admin',
-    ];
-
     /**
      * Validar el inicio de sesión de un usuario registrado.
      */
@@ -34,22 +27,19 @@ class AuthController extends Controller
         ]);
 
         try {
-            // Verificar el token y su revocación.
+            // 1. Verificar que el token sea válido y no esté revocado.
             try {
                 $verifiedToken = $auth->verifyIdToken(
                     $data['idToken'],
                     true
                 );
-            } catch (
-                FailedToVerifyToken |
-                RevokedIdToken $e
-            ) {
+            } catch (FailedToVerifyToken | RevokedIdToken $e) {
                 return response()->json([
                     'message' => 'Token de autenticación inválido, expirado o revocado.',
                 ], 401);
             }
 
-            // Obtener el UID directamente del token.
+            // 2. Obtener el UID del usuario autenticado.
             $uid = $verifiedToken->claims()->get('sub');
 
             if (!is_string($uid) || $uid === '') {
@@ -58,7 +48,7 @@ class AuthController extends Controller
                 ], 401);
             }
 
-            // Consultar la cuenta en Firebase Authentication.
+            // 3. Consultar el usuario en Firebase Authentication.
             $firebaseUser = $auth->getUser($uid);
 
             if ($firebaseUser->disabled) {
@@ -67,7 +57,7 @@ class AuthController extends Controller
                 ], 403);
             }
 
-            // Exigir la verificación del correo electrónico.
+            // 4. Exigir la verificación del correo electrónico.
             if (!$firebaseUser->emailVerified) {
                 return response()->json([
                     'message' => 'Debes verificar tu correo electrónico.',
@@ -82,11 +72,12 @@ class AuthController extends Controller
                 ], 422);
             }
 
-            // Consultar el perfil existente en Firestore.
-            $snapshot = $firestore
+            // 5. Consultar el perfil existente en Firestore.
+            $document = $firestore
                 ->collection('users')
-                ->document($uid)
-                ->snapshot();
+                ->document($uid);
+
+            $snapshot = $document->snapshot();
 
             // El inicio de sesión no debe crear usuarios.
             if (!$snapshot->exists()) {
@@ -97,68 +88,31 @@ class AuthController extends Controller
 
             $profile = $snapshot->data();
 
-            if (!is_array($profile)) {
-                return response()->json([
-                    'message' => 'No fue posible obtener el perfil.',
-                ], 500);
-            }
-
-            // Comprobar la identidad del perfil.
+            // 6. Verificar que el perfil corresponda al UID.
             if (($profile['authSubject'] ?? null) !== $uid) {
                 return response()->json([
                     'message' => 'El perfil no coincide con la identidad.',
                 ], 403);
             }
 
-            // Permitir únicamente cuentas activas.
+            // 7. Bloquear cuentas suspendidas o inactivas.
             if (($profile['status'] ?? null) !== 'active') {
                 return response()->json([
                     'message' => 'La cuenta no está activa.',
                 ], 403);
             }
 
-            // Validar el rol registrado en Firestore.
-            $role = $profile['role'] ?? null;
-
-            if (
-                !is_string($role) ||
-                !in_array(
-                    $role,
-                    self::VALID_ROLES,
-                    true
-                )
-            ) {
-                return response()->json([
-                    'message' => 'El usuario no tiene un rol válido.',
-                ], 403);
-            }
-
-            // Comprobar los datos básicos del perfil.
-            if (
-                !is_string($profile['name'] ?? null) ||
-                !is_string($profile['email'] ?? null) ||
-                trim($profile['name']) === '' ||
-                trim($profile['email']) === ''
-            ) {
-                return response()->json([
-                    'message' => 'El perfil del usuario está incompleto.',
-                ], 409);
-            }
-
-            // Devolver exclusivamente los datos autorizados.
+            // 8. Devolver únicamente los datos autorizados.
             return response()->json([
                 'message' => 'Identidad verificada correctamente.',
                 'user' => [
                     'id' => $uid,
                     'name' => $profile['name'],
                     'email' => $profile['email'],
-                    'role' => $role,
+                    'role' => $profile['role'],
                     'status' => $profile['status'],
                 ],
-            ], 200)->header(
-                'Cache-Control',
-                'private, no-store'
-            );
+            ], 200);
 
         } catch (Throwable $e) {
             Log::error('Error de autenticación BluePass', [
@@ -185,22 +139,19 @@ class AuthController extends Controller
         ]);
 
         try {
-            // Verificar el token y su revocación.
+            // 1. Verificar que el token sea válido y no esté revocado.
             try {
                 $verifiedToken = $auth->verifyIdToken(
                     $data['idToken'],
                     true
                 );
-            } catch (
-                FailedToVerifyToken |
-                RevokedIdToken $e
-            ) {
+            } catch (FailedToVerifyToken | RevokedIdToken $e) {
                 return response()->json([
                     'message' => 'Token de autenticación inválido, expirado o revocado.',
                 ], 401);
             }
 
-            // Obtener el UID directamente del token verificado.
+            // 2. Obtener el UID directamente del token verificado.
             $uid = $verifiedToken->claims()->get('sub');
 
             if (!is_string($uid) || $uid === '') {
@@ -209,9 +160,10 @@ class AuthController extends Controller
                 ], 401);
             }
 
-            // Revocar las sesiones de Firebase.
+            // 3. Revocar los tokens de actualización de Firebase.
             $auth->revokeRefreshTokens($uid);
 
+            // 4. Confirmar la operación.
             return response()->json([
                 'message' => 'Se han revocado las sesiones del usuario.',
             ], 200);
