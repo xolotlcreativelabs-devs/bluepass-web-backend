@@ -1,0 +1,309 @@
+<?php
+
+namespace App\Services;
+
+use Google\Cloud\Firestore\FieldValue;
+use Google\Cloud\Firestore\FirestoreClient;
+use Illuminate\Support\Facades\Log;
+use Throwable;
+
+class AuditLogger
+{
+    /**
+     * Preparar los datos de un registro de auditoría.
+     */
+    public function prepare(
+        string $action,
+        string $resourceType,
+        string $resourceId,
+        string $actorId,
+        string $actorRole,
+        array $changedFields = []
+    ): ?array {
+        if (!in_array($resourceType, [
+            'events',
+            'news',
+            'reviews',
+            'users',
+            'staffAssignments',
+            'sellerProfiles',
+        ], true)) {
+            return null;
+        }
+
+        if (!in_array($action, [
+            'created',
+            'updated',
+            'published',
+            'unpublished',
+            'hidden',
+            'revoked',
+        ], true)) {
+            return null;
+        }
+
+        if (
+            trim($resourceId) === '' ||
+            trim($actorId) === '' ||
+            !in_array(
+                $actorRole,
+                ['seller', 'admin'],
+                true
+            )
+        ) {
+            return null;
+        }
+
+        // Restringir las acciones sobre reseñas.
+        if (
+            $resourceType === 'reviews' &&
+            (
+                $actorRole !== 'admin' ||
+                $action !== 'hidden'
+            )
+        ) {
+            return null;
+        }
+
+        // Restringir la administración de usuarios.
+        if (
+            $resourceType === 'users' &&
+            (
+                $actorRole !== 'admin' ||
+                $action !== 'updated'
+            )
+        ) {
+            return null;
+        }
+
+        // Restringir las asignaciones de personal.
+        if (
+            $resourceType === 'staffAssignments' &&
+            (
+                $actorRole !== 'admin' ||
+                !in_array(
+                    $action,
+                    ['created', 'revoked'],
+                    true
+                )
+            )
+        ) {
+            return null;
+        }
+
+        // El vendedor únicamente puede registrar
+        // modificaciones de su propio perfil.
+        if ($resourceType === 'sellerProfiles') {
+            if (
+                $actorRole !== 'seller' ||
+                $action !== 'updated' ||
+                $resourceId !== $actorId ||
+                preg_match(
+                    '/\A[A-Za-z0-9_-]{1,128}\z/',
+                    $actorId
+                ) !== 1
+            ) {
+                return null;
+            }
+        }
+
+        if (
+            $action === 'revoked' &&
+            $resourceType !== 'staffAssignments'
+        ) {
+            return null;
+        }
+
+        $allowedFields = [
+            'name',
+            'title',
+            'description',
+            'content',
+            'summary',
+            'category',
+            'venue',
+            'timezone',
+            'date',
+            'endAt',
+            'location',
+            'startDate',
+            'endDate',
+            'status',
+            'imageUrl',
+            'imagePath',
+            'imageMimeType',
+            'images',
+        ];
+
+        if ($resourceType === 'users') {
+            $allowedFields = [
+                'role',
+                'status',
+            ];
+        }
+
+        if ($resourceType === 'staffAssignments') {
+            $allowedFields = [
+                'staffId',
+                'status',
+            ];
+        }
+
+        if ($resourceType === 'sellerProfiles') {
+            $allowedFields = [
+                'name',
+            ];
+        }
+
+        // Excluir campos sensibles y valores duplicados.
+        $safeFields = array_values(
+            array_unique(
+                array_intersect(
+                    $changedFields,
+                    $allowedFields
+                )
+            )
+        );
+
+        if (
+            in_array(
+                $resourceType,
+                [
+                    'users',
+                    'staffAssignments',
+                    'sellerProfiles',
+                ],
+                true
+            ) &&
+            $safeFields === []
+        ) {
+            return null;
+        }
+
+        return [
+            'action' => $action,
+            'resourceType' => $resourceType,
+            'resourceId' => $resourceId,
+            'actorId' => $actorId,
+            'actorRole' => $actorRole,
+            'changedFields' => $safeFields,
+            'createdAt' => FieldValue::serverTimestamp(),
+        ];
+    }
+
+    /**
+     * Preparar la auditoría del perfil de un vendedor.
+     */
+    public function prepareSellerProfile(
+        string $sellerId,
+        string $actorId
+    ): ?array {
+        return $this->prepare(
+            'updated',
+            'sellerProfiles',
+            $sellerId,
+            $actorId,
+            'seller',
+            ['name']
+        );
+    }
+
+    /**
+     * Preparar la auditoría de una asignación de personal.
+     */
+    public function prepareStaffAssignment(
+        string $action,
+        string $eventId,
+        string $sellerId,
+        string $staffId,
+        string $actorId,
+        string $actorRole
+    ): ?array {
+        foreach ([
+            $eventId,
+            $sellerId,
+            $staffId,
+            $actorId,
+        ] as $id) {
+            if (
+                preg_match(
+                    '/\A[A-Za-z0-9_-]{1,128}\z/',
+                    $id
+                ) !== 1
+            ) {
+                return null;
+            }
+        }
+
+        $changedFields = $action === 'created'
+            ? ['staffId', 'status']
+            : ['status'];
+
+        $data = $this->prepare(
+            $action,
+            'staffAssignments',
+            $eventId . ':' . $staffId,
+            $actorId,
+            $actorRole,
+            $changedFields
+        );
+
+        if ($data === null) {
+            return null;
+        }
+
+        return array_merge($data, [
+            'eventId' => $eventId,
+            'sellerId' => $sellerId,
+            'staffId' => $staffId,
+        ]);
+    }
+
+    /**
+     * Registrar una auditoría independiente.
+     */
+    public function record(
+        FirestoreClient $firestore,
+        string $action,
+        string $resourceType,
+        string $resourceId,
+        string $actorId,
+        string $actorRole,
+        array $changedFields = []
+    ): bool {
+        $data = $this->prepare(
+            $action,
+            $resourceType,
+            $resourceId,
+            $actorId,
+            $actorRole,
+            $changedFields
+        );
+
+        if ($data === null) {
+            return false;
+        }
+
+        try {
+            $document = $firestore
+                ->collection('audit_logs')
+                ->newDocument();
+
+            $document->set($data);
+
+            return true;
+
+        } catch (Throwable $e) {
+            Log::error(
+                'No fue posible registrar la auditoría',
+                [
+                    'action' => $action,
+                    'resourceType' => $resourceType,
+                    'exception' => get_class($e),
+                ]
+            );
+
+            return false;
+        }
+    }
+}
