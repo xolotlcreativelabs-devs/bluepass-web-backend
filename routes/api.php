@@ -395,3 +395,6 @@ require __DIR__ . '/presential_orders.php';
 
 // Validacion QR y conteos de acceso.
 require __DIR__ . '/ticket_access.php';
+
+// Directorio administrativo de eventos y reactivacion de personal.
+require __DIR__ . '/admin_events.php';
