@@ -281,6 +281,8 @@ class AdminSupportActionController extends Controller
                         $auditReference,
                         [
                             'action' => 'updated',
+                            'result' => 'success',
+                            'schemaVersion' => 1,
                             'resourceType' => 'support_requests',
                             'resourceId' => $id,
                             'actorId' => $actorId,

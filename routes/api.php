@@ -405,3 +405,5 @@ require __DIR__ . '/admin_news.php';
 
 // Atencion administrativa de incidencias.
 require __DIR__ . '/admin_support.php';
+
+require __DIR__ . '/admin_activity.php';

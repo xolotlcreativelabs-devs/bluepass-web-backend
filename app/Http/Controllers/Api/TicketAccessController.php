@@ -84,6 +84,17 @@ class TicketAccessController extends Controller
                 'No fue posible confirmar el acceso. Consulta nuevamente.'
             )->header('Retry-After', '1');
         } catch (Throwable $exception) {
+            (new \App\Services\AuditErrorService())->record(
+                $firestore,
+                'qr_validation',
+                'events',
+                $eventId,
+                $request->attributes->get('firebase_uid'),
+                $request->attributes->get('firebase_role'),
+                $exception,
+                $eventId
+            );
+
             return $this->failure($exception);
         }
     }
@@ -136,6 +147,17 @@ class TicketAccessController extends Controller
                 'Los conteos no estan disponibles temporalmente.'
             );
         } catch (Throwable $exception) {
+            (new \App\Services\AuditErrorService())->record(
+                $firestore,
+                'access_counts',
+                'events',
+                $eventId,
+                $request->attributes->get('firebase_uid'),
+                $request->attributes->get('firebase_role'),
+                $exception,
+                $eventId
+            );
+
             return $this->failure($exception);
         }
     }

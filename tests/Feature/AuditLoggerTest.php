@@ -241,7 +241,7 @@ class AuditLoggerTest extends TestCase
 
         $this->assertArrayHasKey('createdAt', $data);
         $this->assertNotNull($data['createdAt']);
-        $this->assertCount(7, $data);
+        $this->assertCount(9, $data); $this->assertSame('success', $data['result']); $this->assertSame(1, $data['schemaVersion']);
     }
 
     /**
@@ -455,7 +455,7 @@ class AuditLoggerTest extends TestCase
 
                     unset($data['createdAt']);
 
-                    return $data === $expected
+                    return $data === array_merge($expected, ['result' => 'success', 'schemaVersion' => 1])
                         && $timestamp !== null;
                 }
             ));

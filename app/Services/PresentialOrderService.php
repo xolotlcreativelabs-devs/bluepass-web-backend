@@ -546,6 +546,8 @@ class PresentialOrderService
 
                 $transaction->create($auditDocument, [
                     'action' => 'created',
+                    'result' => 'success',
+                    'schemaVersion' => 1,
                     'resourceType' => 'orders',
                     'resourceId' => $orderId,
                     'actorId' => $sellerId,

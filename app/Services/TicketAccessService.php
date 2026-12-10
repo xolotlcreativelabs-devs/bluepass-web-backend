@@ -155,7 +155,7 @@ class TicketAccessService
                         409,
                         'WRONG_EVENT',
                         'La entrada pertenece a otro evento.'
-                    );
+                    ) + ['_auditTicketId' => $snapshot->id()];
                 }
 
                 $status = $ticket['status'] ?? null;
@@ -165,7 +165,7 @@ class TicketAccessService
                         409,
                         'ALREADY_USED',
                         'La entrada ya fue utilizada.'
-                    );
+                    ) + ['_auditTicketId' => $snapshot->id()];
                 }
 
                 if ($status === 'cancelled') {
@@ -173,7 +173,7 @@ class TicketAccessService
                         409,
                         'TICKET_CANCELLED',
                         'La entrada esta cancelada.'
-                    );
+                    ) + ['_auditTicketId' => $snapshot->id()];
                 }
 
                 if (
@@ -184,7 +184,7 @@ class TicketAccessService
                         409,
                         'INVALID_TICKET_STATUS',
                         'La entrada no se encuentra disponible.'
-                    );
+                    ) + ['_auditTicketId' => $snapshot->id()];
                 }
 
                 // Comprobar la vigencia del evento.
@@ -203,7 +203,7 @@ class TicketAccessService
                         409,
                         'EVENT_UNAVAILABLE',
                         'El evento no esta disponible para accesos.'
-                    );
+                    ) + ['_auditTicketId' => $snapshot->id()];
                 }
 
                 if ($now < $start) {
@@ -211,7 +211,7 @@ class TicketAccessService
                         409,
                         'ACCESS_NOT_STARTED',
                         'El periodo de acceso aun no comienza.'
-                    );
+                    ) + ['_auditTicketId' => $snapshot->id()];
                 }
 
                 if ($now >= $end) {
@@ -219,7 +219,7 @@ class TicketAccessService
                         409,
                         'ACCESS_EXPIRED',
                         'El periodo de acceso ha finalizado.'
-                    );
+                    ) + ['_auditTicketId' => $snapshot->id()];
                 }
 
                 $orderId = $ticket['orderId'] ?? null;
@@ -239,7 +239,7 @@ class TicketAccessService
                         $ticket['sellerId'] !== $sellerId
                     )
                 ) {
-                    return $this->inconsistentTicket();
+                    return $this->inconsistentTicket() + ['_auditTicketId' => $snapshot->id()];
                 }
 
                 $ticketId = $snapshot->id();
@@ -250,7 +250,7 @@ class TicketAccessService
                         $position
                     ) !== $ticketId
                 ) {
-                    return $this->inconsistentTicket();
+                    return $this->inconsistentTicket() + ['_auditTicketId' => $snapshot->id()];
                 }
 
                 // Verificar el pedido asociado.
@@ -260,7 +260,7 @@ class TicketAccessService
                 );
 
                 if (!$orderSnapshot->exists()) {
-                    return $this->inconsistentTicket();
+                    return $this->inconsistentTicket() + ['_auditTicketId' => $snapshot->id()];
                 }
 
                 $order = $orderSnapshot->data();
@@ -275,7 +275,7 @@ class TicketAccessService
                         409,
                         'ORDER_NOT_ELIGIBLE',
                         'El pedido no autoriza el acceso.'
-                    );
+                    ) + ['_auditTicketId' => $snapshot->id()];
                 }
 
                 $quantity = $order['quantity'] ?? null;
@@ -291,7 +291,7 @@ class TicketAccessService
                         ->generateForOrder($orderId, $quantity) ||
                     ($issuedIds[$position - 1] ?? null) !== $ticketId
                 ) {
-                    return $this->inconsistentTicket();
+                    return $this->inconsistentTicket() + ['_auditTicketId' => $snapshot->id()];
                 }
 
                 // Verificar que la referencia de pago este registrada.
@@ -304,7 +304,7 @@ class TicketAccessService
                         $paymentReference
                     ) !== 1
                 ) {
-                    return $this->inconsistentTicket();
+                    return $this->inconsistentTicket() + ['_auditTicketId' => $snapshot->id()];
                 }
 
                 $paymentSnapshot = $transaction->snapshot(
@@ -313,7 +313,7 @@ class TicketAccessService
                 );
 
                 if (!$paymentSnapshot->exists()) {
-                    return $this->inconsistentTicket();
+                    return $this->inconsistentTicket() + ['_auditTicketId' => $snapshot->id()];
                 }
 
                 $payment = $paymentSnapshot->data();
@@ -323,7 +323,7 @@ class TicketAccessService
                     ($payment['paymentReference'] ?? null)
                         !== $paymentReference
                 ) {
-                    return $this->inconsistentTicket();
+                    return $this->inconsistentTicket() + ['_auditTicketId' => $snapshot->id()];
                 }
 
                 // Comprobar las categorias compradas.
@@ -331,7 +331,7 @@ class TicketAccessService
                     $items = $this->reservationItems
                         ->fromReservation($order);
                 } catch (InvalidArgumentException $exception) {
-                    return $this->inconsistentTicket();
+                    return $this->inconsistentTicket() + ['_auditTicketId' => $snapshot->id()];
                 }
 
                 // Comprobar la categoria exacta de cada posicion.
@@ -347,7 +347,7 @@ class TicketAccessService
                     count($expectedTypes) !== $quantity ||
                     ($expectedTypes[$position - 1] ?? null) !== $typeId
                 ) {
-                    return $this->inconsistentTicket();
+                    return $this->inconsistentTicket() + ['_auditTicketId' => $snapshot->id()];
                 }
 
                 // Comprobar la compatibilidad del formato tradicional.
@@ -358,7 +358,7 @@ class TicketAccessService
                         $order['ticketTypeId'] !== $typeId
                     )
                 ) {
-                    return $this->inconsistentTicket();
+                    return $this->inconsistentTicket() + ['_auditTicketId' => $snapshot->id()];
                 }
 
                 // Comprobar que exista el tipo de boleto.
@@ -370,7 +370,7 @@ class TicketAccessService
                 );
 
                 if (!$typeSnapshot->exists()) {
-                    return $this->inconsistentTicket();
+                    return $this->inconsistentTicket() + ['_auditTicketId' => $snapshot->id()];
                 }
 
                 $issuedAt = $this->readDate(
@@ -387,7 +387,7 @@ class TicketAccessService
                     $issuedAt > $now ||
                     $paidAt > $issuedAt
                 ) {
-                    return $this->inconsistentTicket();
+                    return $this->inconsistentTicket() + ['_auditTicketId' => $snapshot->id()];
                 }
 
                 // Preparar una auditoria unica por entrada.
@@ -426,9 +426,22 @@ class TicketAccessService
                     ],
                 ]);
 
+                // Registrar el escaneo en la misma transaccion.
+                $scanId = (new TicketScanService())->recordAccepted(
+                    $transaction,
+                    $firestore,
+                    $eventId,
+                    $staffId,
+                    $ticketId,
+                    $auditRef->id()
+                );
+
                 // Guardar la auditoria en la misma transaccion.
                 $transaction->create($auditRef, [
                     'action' => 'access_confirmed',
+                    'scanId' => $scanId,
+                    'result' => 'success',
+                    'schemaVersion' => 1,
                     'resourceType' => 'tickets',
                     'resourceId' => $ticketId,
                     'actorId' => $staffId,
@@ -671,6 +684,25 @@ class TicketAccessService
     ): array {
         $result['counts'] = null;
         $result['countsAvailable'] = false;
+
+        // Registrar intentos rechazados de personal autorizado.
+        if (
+            ($result['accepted'] ?? null) === false &&
+            in_array($result['code'], [404, 409, 422], true)
+        ) {
+            (new TicketScanService())->recordRejected(
+                $firestore,
+                $eventId,
+                $staffId,
+                $this->validId($result['_auditTicketId'] ?? null)
+                    ? $result['_auditTicketId']
+                    : null,
+                $result['reason'] ?? 'INVALID_QR'
+            );
+        }
+
+        // No exponer identificadores internos en la respuesta.
+        unset($result['_auditTicketId']);
 
         if (in_array($result['code'], [401, 403], true)) {
             return $result;

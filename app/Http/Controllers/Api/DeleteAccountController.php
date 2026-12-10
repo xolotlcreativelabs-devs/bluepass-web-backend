@@ -172,14 +172,42 @@ class DeleteAccountController extends Controller
 
             // A partir de aqui, Firebase puede haber eliminado
             // la identidad incluso si devuelve un error.
-            $authDeletionStarted = true;
+            $auditData = (new \App\Services\AuditLogger())
+                ->prepareAccountLifecycle(
+                    'account_deletion',
+                    $uid
+                );
 
+            if ($auditData === null) {
+                throw new \RuntimeException(
+                    'No fue posible preparar la auditoria de eliminacion.'
+                );
+            }
+
+            $auditDocument = $firestore
+                ->collection('audit_logs')
+                ->newDocument();
+
+            $authDeletionStarted = true;
             $auth->deleteUser($uid);
             $authDeleted = true;
 
             // Eliminar el perfil solo despues de confirmar
             // que Firebase Authentication elimino la identidad.
-            $userDocument->delete();
+            $firestore->runTransaction(
+                function (Transaction $transaction) use (
+                    $userDocument,
+                    $auditDocument,
+                    $auditData
+                ): void {
+                    $transaction->delete($userDocument);
+
+                    $transaction->create(
+                        $auditDocument,
+                        $auditData
+                    );
+                }
+            );
 
             $locked = false;
 
@@ -187,6 +215,17 @@ class DeleteAccountController extends Controller
                 'message' => 'Cuenta eliminada correctamente.',
             ], 200);
         } catch (Throwable $exception) {
+            (new \App\Services\AuditErrorService())->record(
+                $firestore,
+                'account_deletion',
+                'users',
+                $uid,
+                $uid,
+                'customer',
+                $exception,
+                null
+            );
+
             Log::error('Error al eliminar cuenta BluePass', [
                 'uid' => $uid,
                 'exception' => get_class($exception),

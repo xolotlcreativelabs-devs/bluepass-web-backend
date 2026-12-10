@@ -88,7 +88,39 @@ class RegisterCustomerController extends Controller
             ];
 
             // create() evita sobrescribir un documento existente.
-            $document->create($profile);
+            $auditData = (new \App\Services\AuditLogger())
+                ->prepareAccountLifecycle(
+                    'account_registration',
+                    $uid
+                );
+
+            if ($auditData === null) {
+                throw new \RuntimeException(
+                    'No fue posible preparar la auditoria de registro.'
+                );
+            }
+
+            $auditDocument = $firestore
+                ->collection('audit_logs')
+                ->newDocument();
+
+            $firestore->runTransaction(
+                function (
+                    \Google\Cloud\Firestore\Transaction $transaction
+                ) use (
+                    $document,
+                    $profile,
+                    $auditDocument,
+                    $auditData
+                ): void {
+                    $transaction->create($document, $profile);
+
+                    $transaction->create(
+                        $auditDocument,
+                        $auditData
+                    );
+                }
+            );
 
             // 6. Confirmar el registro.
             return response()->json([
@@ -104,6 +136,17 @@ class RegisterCustomerController extends Controller
             ], 201);
 
         } catch (Throwable $e) {
+            (new \App\Services\AuditErrorService())->record(
+                $firestore,
+                'account_registration',
+                'users',
+                is_string($uid ?? null) ? $uid : null,
+                is_string($uid ?? null) ? $uid : null,
+                null,
+                $e,
+                null
+            );
+
             Log::error('Error al registrar cliente BluePass', [
                 'exception' => get_class($e),
             ]);

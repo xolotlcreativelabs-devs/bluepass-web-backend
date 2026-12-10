@@ -638,6 +638,8 @@ class MultiTicketIssuanceService
 
             $transaction->create($auditDocument, [
                 'action' => 'issued',
+                'result' => 'success',
+                'schemaVersion' => 1,
                 'resourceType' => 'orders',
                 'resourceId' => $orderId,
                 'actorId' => 'system',

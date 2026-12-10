@@ -301,8 +301,57 @@ class NewsUpdateTest extends TestCase
 
             $firestore->shouldNotReceive('runTransaction');
 
-            $firestore->shouldNotReceive('collection')
-                ->with('audit_logs');
+            // HU16: registrar el error sin modificar la noticia.
+            $auditDocument = Mockery::mock(
+                DocumentReference::class
+            );
+
+            $auditDocument->shouldReceive('create')
+                ->once()
+                ->with(
+                    Mockery::on(function ($data) use ($uid, $role) {
+                        return is_array($data)
+                            && count($data) === 11
+                            && ($data['action'] ?? null)
+                                === 'news_management'
+                            && ($data['resourceType'] ?? null)
+                                === 'news'
+                            && ($data['resourceId'] ?? null)
+                                === 'noticia-prueba'
+                            && ($data['actorId'] ?? null)
+                                === $uid
+                            && ($data['actorRole'] ?? null)
+                                === $role
+                            && array_key_exists('eventId', $data)
+                            && $data['eventId'] === null
+                            && ($data['result'] ?? null)
+                                === 'error'
+                            && ($data['errorType'] ?? null)
+                                === \RuntimeException::class
+                            && ($data['changedFields'] ?? null)
+                                === []
+                            && ($data['schemaVersion'] ?? null)
+                                === 1
+                            && isset($data['createdAt'])
+                            && !str_contains(
+                                json_encode($data),
+                                'Error simulado de Firestore.'
+                            );
+                    })
+                );
+
+            $auditCollection = Mockery::mock(
+                CollectionReference::class
+            );
+
+            $auditCollection->shouldReceive('newDocument')
+                ->once()
+                ->andReturn($auditDocument);
+
+            $firestore->shouldReceive('collection')
+                ->once()
+                ->with('audit_logs')
+                ->andReturn($auditCollection);
 
         } elseif (str_starts_with($action, 'update-')) {
             $this->mockNewsUpdate(
@@ -497,7 +546,9 @@ class NewsUpdateTest extends TestCase
                             $changedField
                         ) {
                             return is_array($data)
-                                && count($data) === 7
+                                && count($data) === 9
+                                && ($data['result'] ?? null) === 'success'
+                                && ($data['schemaVersion'] ?? null) === 1
                                 && ($data['action'] ?? null) === 'updated'
                                 && ($data['resourceType'] ?? null) === 'news'
                                 && ($data['resourceId'] ?? null)

@@ -136,21 +136,90 @@ class RegisterCustomerTest extends TestCase
             ->once()
             ->andReturn($snapshot);
 
-        $document->shouldReceive('create')
-            ->once()
-            ->with(Mockery::on(function ($profile) use ($uid) {
-                return is_array($profile)
-                    && $profile['name'] === 'Cliente Prueba'
-                    && $profile['email'] === 'cliente@ejemplo.com'
-                    && $profile['role'] === 'customer'
-                    && $profile['status'] === 'active'
-                    && $profile['authSubject'] === $uid
-                    && isset($profile['createdAt'])
-                    && isset($profile['updatedAt']);
-            }))
-            ->andReturn([]);
+        // El perfil debe crearse mediante una transaccion.
+        $document->shouldNotReceive('create');
+        $document->shouldNotReceive('set');
+        $document->shouldNotReceive('update');
 
-        $this->mockFirestore($uid, $document);
+        $transaction = Mockery::mock(
+            \Google\Cloud\Firestore\Transaction::class
+        );
+
+        $transaction->shouldReceive('create')
+            ->once()
+            ->with(
+                $document,
+                Mockery::on(function ($profile) use ($uid) {
+                    return is_array($profile)
+                        && $profile['name'] === 'Cliente Prueba'
+                        && $profile['email'] === 'cliente@ejemplo.com'
+                        && $profile['role'] === 'customer'
+                        && $profile['status'] === 'active'
+                        && $profile['authSubject'] === $uid
+                        && isset($profile['createdAt'])
+                        && isset($profile['updatedAt']);
+                })
+            );
+
+        $auditDocument = Mockery::mock(
+            DocumentReference::class
+        );
+
+        $auditDocument->shouldNotReceive('create');
+        $auditDocument->shouldNotReceive('set');
+
+        $auditCollection = Mockery::mock(
+            CollectionReference::class
+        );
+
+        $auditCollection->shouldReceive('newDocument')
+            ->once()
+            ->andReturn($auditDocument);
+
+        // Verificar la auditoria completa sin datos sensibles.
+        $transaction->shouldReceive('create')
+            ->once()
+            ->with(
+                $auditDocument,
+                Mockery::on(function ($audit) use ($uid) {
+                    return is_array($audit)
+                        && count($audit) === 9
+                        && ($audit['action'] ?? null)
+                            === 'account_registration'
+                        && ($audit['resourceType'] ?? null)
+                            === 'users'
+                        && ($audit['resourceId'] ?? null) === $uid
+                        && ($audit['actorId'] ?? null) === $uid
+                        && ($audit['actorRole'] ?? null)
+                            === 'customer'
+                        && ($audit['result'] ?? null)
+                            === 'success'
+                        && ($audit['schemaVersion'] ?? null) === 1
+                        && ($audit['changedFields'] ?? null)
+                            === ['role', 'status']
+                        && isset($audit['createdAt']);
+                })
+            );
+
+        $firestore = $this->mockFirestore(
+            $uid,
+            $document,
+            true
+        );
+
+        $firestore->shouldReceive('collection')
+            ->once()
+            ->with('audit_logs')
+            ->andReturn($auditCollection);
+
+        $firestore->shouldReceive('runTransaction')
+            ->once()
+            ->with(Mockery::type('callable'))
+            ->andReturnUsing(
+                function ($callback) use ($transaction) {
+                    return $callback($transaction);
+                }
+            );
 
         $this->postJson('/api/auth/register', [
             'idToken' => 'token-ficticio',
@@ -241,8 +310,9 @@ class RegisterCustomerTest extends TestCase
      */
     private function mockFirestore(
         string $uid,
-        DocumentReference $document
-    ): void {
+        DocumentReference $document,
+        bool $canCreate = false
+    ): FirestoreClient {
         $collection = Mockery::mock(CollectionReference::class);
 
         $collection->shouldReceive('document')
@@ -257,6 +327,18 @@ class RegisterCustomerTest extends TestCase
             ->with('users')
             ->andReturn($collection);
 
-        $this->app->instance(FirestoreClient::class, $firestore);
+        if (!$canCreate) {
+            $firestore->shouldNotReceive('collection')
+                ->with('audit_logs');
+
+            $firestore->shouldNotReceive('runTransaction');
+        }
+
+        $this->app->instance(
+            FirestoreClient::class,
+            $firestore
+        );
+
+        return $firestore;
     }
 }

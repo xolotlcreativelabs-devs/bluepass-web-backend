@@ -466,6 +466,8 @@ class SellerProfileAuditTest extends TestCase
 
         $this->assertEqualsCanonicalizing(
             [
+                'result',
+                'schemaVersion',
                 'action',
                 'resourceType',
                 'resourceId',

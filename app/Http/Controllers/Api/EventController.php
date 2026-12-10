@@ -190,6 +190,17 @@ class EventController extends Controller
             ], 201);
 
         } catch (Throwable $e) {
+            (new \App\Services\AuditErrorService())->record(
+                $firestore,
+                'event_management',
+                'events',
+                $eventId ?? null,
+                $uid,
+                $role,
+                $e,
+                $eventId ?? null
+            );
+
             Log::error('Error al registrar evento BluePass', [
                 'exception' => get_class($e),
             ]);
@@ -462,6 +473,17 @@ class EventController extends Controller
             );
 
         } catch (Throwable $e) {
+            (new \App\Services\AuditErrorService())->record(
+                $firestore,
+                'event_management',
+                'events',
+                $id,
+                $uid,
+                $role,
+                $e,
+                $id
+            );
+
             Log::error('Error al actualizar evento BluePass', [
                 'exception' => get_class($e),
             ]);
