@@ -212,6 +212,17 @@ class NewsController extends Controller
             ], 201);
 
         } catch (Throwable $e) {
+            (new \App\Services\AuditErrorService())->record(
+                $firestore,
+                'news_management',
+                'news',
+                $newsId ?? null,
+                $uid,
+                $role,
+                $e,
+                null
+            );
+
             Log::error('Error al registrar noticia BluePass', [
                 'exception' => get_class($e),
             ]);
@@ -589,6 +600,17 @@ class NewsController extends Controller
             );
 
         } catch (Throwable $e) {
+            (new \App\Services\AuditErrorService())->record(
+                $firestore,
+                'news_management',
+                'news',
+                $id,
+                $uid,
+                $role,
+                $e,
+                null
+            );
+
             Log::error('Error al actualizar noticia BluePass', [
                 'exception' => get_class($e),
             ]);

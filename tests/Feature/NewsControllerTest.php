@@ -322,7 +322,9 @@ class NewsControllerTest extends TestCase
                 $auditDocument,
                 Mockery::on(function ($data) use ($uid, $role) {
                     return is_array($data)
-                        && count($data) === 7
+                        && count($data) === 9
+                        && ($data['result'] ?? null) === 'success'
+                        && ($data['schemaVersion'] ?? null) === 1
                         && ($data['action'] ?? null) === 'created'
                         && ($data['resourceType'] ?? null) === 'news'
                         && ($data['resourceId'] ?? null) === 'noticia-prueba'

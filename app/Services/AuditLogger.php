@@ -187,6 +187,8 @@ class AuditLogger
             'actorId' => $actorId,
             'actorRole' => $actorRole,
             'changedFields' => $safeFields,
+            'result' => 'success',
+            'schemaVersion' => 1,
             'createdAt' => FieldValue::serverTimestamp(),
         ];
     }
@@ -194,6 +196,39 @@ class AuditLogger
     /**
      * Preparar la auditoría del perfil de un vendedor.
      */
+    public function prepareAccountLifecycle(
+        string $action,
+        string $uid
+    ): ?array {
+        if (
+            !in_array(
+                $action,
+                ['account_registration', 'account_deletion'],
+                true
+            ) ||
+            preg_match(
+                '/\A[A-Za-z0-9_-]{1,128}\z/',
+                $uid
+            ) !== 1
+        ) {
+            return null;
+        }
+
+        return [
+            'action' => $action,
+            'resourceType' => 'users',
+            'resourceId' => $uid,
+            'actorId' => $uid,
+            'actorRole' => 'customer',
+            'changedFields' => $action === 'account_registration'
+                ? ['role', 'status']
+                : ['status'],
+            'result' => 'success',
+            'schemaVersion' => 1,
+            'createdAt' => FieldValue::serverTimestamp(),
+        ];
+    }
+
     public function prepareSellerProfile(
         string $sellerId,
         string $actorId

@@ -287,6 +287,8 @@ class PresentialTicketDeliveryService
                         ->newDocument(),
                     [
                         'action' => 'presential_pdf_authorized',
+                        'result' => 'success',
+                        'schemaVersion' => 1,
                         'resourceType' => 'orders',
                         'resourceId' => $orderId,
                         'orderId' => $orderId,

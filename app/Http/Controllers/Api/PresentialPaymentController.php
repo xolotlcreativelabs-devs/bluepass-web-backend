@@ -25,6 +25,10 @@ class PresentialPaymentController extends Controller
         PresentialPaymentService $service
     ): JsonResponse {
         return $this->execute(
+            $request,
+            'events',
+            $eventId,
+            $eventId,
             function () use (
                 $request,
                 $eventId,
@@ -51,6 +55,10 @@ class PresentialPaymentController extends Controller
         PresentialPaymentService $service
     ): JsonResponse {
         return $this->execute(
+            $request,
+            'events',
+            $eventId,
+            $eventId,
             function () use (
                 $request,
                 $eventId,
@@ -81,6 +89,10 @@ class PresentialPaymentController extends Controller
         PresentialPaymentService $service
     ): JsonResponse {
         return $this->execute(
+            $request,
+            'users',
+            $sellerId,
+            null,
             function () use (
                 $request,
                 $sellerId,
@@ -125,6 +137,10 @@ class PresentialPaymentController extends Controller
         MultiTicketIssuanceService $issuer
     ): JsonResponse {
         return $this->execute(
+            $request,
+            'orders',
+            $orderId,
+            $eventId,
             function () use (
                 $request,
                 $eventId,
@@ -240,8 +256,13 @@ class PresentialPaymentController extends Controller
         return (array) $decoded;
     }
 
-    private function execute(callable $operation): JsonResponse
-    {
+    private function execute(
+        Request $request,
+        string $resourceType,
+        string $resourceId,
+        ?string $eventId,
+        callable $operation
+    ): JsonResponse {
         try {
             PresentialPaymentService::ensureEnabled();
 
@@ -279,6 +300,14 @@ class PresentialPaymentController extends Controller
                 ], 503)->header('Retry-After', '1');
             }
 
+            $this->recordPaymentError(
+                $request,
+                $resourceType,
+                $resourceId,
+                $eventId,
+                $exception
+            );
+
             Log::warning('No fue posible confirmar el cobro presencial', [
                 'exception' => get_class($exception),
             ]);
@@ -287,6 +316,14 @@ class PresentialPaymentController extends Controller
                 'message' => 'El cobro no pudo confirmarse. Verifica el estado del pedido.',
             ], 409);
         } catch (Throwable $exception) {
+            $this->recordPaymentError(
+                $request,
+                $resourceType,
+                $resourceId,
+                $eventId,
+                $exception
+            );
+
             Log::error('Error en el servicio de cobros presenciales', [
                 'exception' => get_class($exception),
             ]);
@@ -294,6 +331,46 @@ class PresentialPaymentController extends Controller
             return $this->respond([
                 'message' => 'No fue posible completar la operacion.',
             ], 500);
+        }
+    }
+
+    private function recordPaymentError(
+        Request $request,
+        string $resourceType,
+        string $resourceId,
+        ?string $eventId,
+        Throwable $exception
+    ): void {
+        $uid = $request->attributes->get('firebase_uid');
+        $role = $request->attributes->get('firebase_role');
+
+        if (
+            !is_string($uid) ||
+            !in_array($role, ['admin', 'seller'], true)
+        ) {
+            return;
+        }
+
+        try {
+            $firestore = app(FirestoreClient::class);
+
+            (new \App\Services\AuditErrorService())->record(
+                $firestore,
+                'payment_processing',
+                $resourceType,
+                $resourceId,
+                $uid,
+                $role,
+                $exception,
+                $eventId
+            );
+        } catch (Throwable $failure) {
+            Log::warning(
+                'No fue posible registrar auditoria de cobro',
+                [
+                    'exception' => get_class($failure),
+                ]
+            );
         }
     }
 

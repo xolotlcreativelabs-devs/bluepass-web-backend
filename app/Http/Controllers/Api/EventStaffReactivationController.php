@@ -300,6 +300,8 @@ class EventStaffReactivationController extends Controller
                     // Registrar la reactivacion en la misma transaccion.
                     $transaction->create($auditRef, [
                         'action' => 'reactivated',
+                        'result' => 'success',
+                        'schemaVersion' => 1,
                         'resourceType' => 'staffAssignments',
                         'resourceId' => $id . ':' . $staffId,
                         'actorId' => $actorId,

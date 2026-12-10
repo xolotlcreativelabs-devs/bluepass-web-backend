@@ -148,6 +148,8 @@ class PresentialPaymentService
                             ->newDocument(),
                         [
                             'action' => 'presential_settings_updated',
+                            'result' => 'success',
+                            'schemaVersion' => 1,
                             'resourceType' => 'events',
                             'resourceId' => $eventId,
                             'actorId' => $sellerId,
@@ -251,6 +253,8 @@ class PresentialPaymentService
                             ->newDocument(),
                         [
                             'action' => 'presential_permission_updated',
+                            'result' => 'success',
+                            'schemaVersion' => 1,
                             'resourceType' => 'users',
                             'resourceId' => $sellerId,
                             'actorId' => $adminId,
@@ -679,6 +683,8 @@ class PresentialPaymentService
             $authorized['auditRef'],
             [
                 'action' => 'presential_payment_confirmed',
+                'result' => 'success',
+                'schemaVersion' => 1,
                 'resourceType' => 'payments',
                 'resourceId' => $payment['orderId'],
                 'orderId' => $payment['orderId'],

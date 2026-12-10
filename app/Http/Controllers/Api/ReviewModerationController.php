@@ -196,6 +196,17 @@ class ReviewModerationController extends Controller
             return response()->json($result, $code);
 
         } catch (Throwable $exception) {
+            (new \App\Services\AuditErrorService())->record(
+                $firestore,
+                'review_moderation',
+                'reviews',
+                $reviewId,
+                $uid,
+                $role,
+                $exception,
+                $eventId
+            );
+
             Log::error('Error al moderar resena BluePass', [
                 'eventId' => $eventId,
                 'exception' => get_class($exception),

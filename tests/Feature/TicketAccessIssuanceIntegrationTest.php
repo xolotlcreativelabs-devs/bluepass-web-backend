@@ -661,6 +661,39 @@ class TicketAccessIssuanceIntegrationTest extends TestCase
     {
         try {
             if (isset($this->firestore)) {
+
+                // HU16: limpiar escaneos del evento de prueba.
+                if (
+                    isset($this->event) &&
+                    app()->environment('testing') &&
+                    getenv('FIRESTORE_EMULATOR_HOST') ===
+                        '127.0.0.1:8080' &&
+                    getenv('GOOGLE_CLOUD_PROJECT') ===
+                        'demo-bluepass-hu04' &&
+                    str_starts_with(
+                        $this->firestore
+                            ->collection('events')->name(),
+                        'projects/demo-bluepass-hu04/databases/'
+                    ) &&
+                    str_starts_with(
+                        $this->event->id(),
+                        'access-issuance-'
+                    )
+                ) {
+                    foreach (
+                        $this->firestore
+                            ->collection('ticket_scans')
+                            ->where(
+                                'eventId',
+                                '=',
+                                $this->event->id()
+                            )
+                            ->documents() as $snapshot
+                    ) {
+                        $snapshot->reference()->delete();
+                    }
+                }
+
                 $deleted = [];
 
                 foreach (

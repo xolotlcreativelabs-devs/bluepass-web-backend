@@ -373,7 +373,9 @@ class EventStatusControllerTest extends TestCase
                                 return false;
                             }
 
-                            return count($data) === 7
+                            return count($data) === 9
+                                && ($data['result'] ?? null) === 'success'
+                                && ($data['schemaVersion'] ?? null) === 1
                                 && ($data['action'] ?? null) === $newStatus
                                 && ($data['resourceType'] ?? null) === 'events'
                                 && ($data['resourceId'] ?? null)

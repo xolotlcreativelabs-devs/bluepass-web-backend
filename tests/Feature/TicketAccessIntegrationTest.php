@@ -1558,8 +1558,294 @@ class TicketAccessIntegrationTest extends TestCase
             ->assertJsonPath('counts.pending', 1);
     }
 
+
+    public function test_hu16_accepted_scan_links_audit(): void
+    {
+        $this->authenticate();
+        $this->scan()->assertOk();
+
+        $ticketId = $this->ticketIds[0];
+
+        $scanId = hash(
+            'sha256',
+            'accepted-scan:' . $ticketId
+        );
+
+        $snapshot = $this->firestore
+            ->collection('ticket_scans')
+            ->document($scanId)
+            ->snapshot();
+
+        $this->assertTrue($snapshot->exists());
+
+        $scan = $snapshot->data();
+
+        $this->assertSame('accepted', $scan['result']);
+        $this->assertSame($ticketId, $scan['ticketId']);
+        $this->assertSame($this->eventId, $scan['eventId']);
+        $this->assertSame($this->staffId, $scan['staffId']);
+        $this->assertSame($this->staffId, $scan['actorId']);
+        $this->assertSame('staff', $scan['actorRole']);
+        $this->assertSame(1, $scan['schemaVersion']);
+
+        $this->assertInstanceOf(
+            Timestamp::class,
+            $scan['scannedAt']
+        );
+
+        $audit = $this->audit()->snapshot();
+
+        $this->assertTrue($audit->exists());
+
+        $this->assertSame(
+            $audit->id(),
+            $scan['auditLogId']
+        );
+
+        $this->assertSame(
+            $scanId,
+            $audit->data()['scanId']
+        );
+
+        $this->assertSame(
+            'success',
+            $audit->data()['result']
+        );
+
+        $this->assertStringNotContainsString(
+            $this->tokens[0],
+            json_encode($scan, JSON_THROW_ON_ERROR)
+        );
+    }
+
+    public function test_hu16_repeated_scan_preserves_ticket_reference(): void
+    {
+        $this->authenticate();
+
+        $this->scan()->assertOk();
+
+        $this->scan()
+            ->assertStatus(409)
+            ->assertJsonPath('reason', 'ALREADY_USED')
+            ->assertJsonMissingPath('_auditTicketId')
+            ->assertJsonMissingPath('ticket.id');
+
+        $accepted = [];
+        $rejected = [];
+
+        foreach (
+            $this->firestore
+                ->collection('ticket_scans')
+                ->where('eventId', '=', $this->eventId)
+                ->documents() as $snapshot
+        ) {
+            $data = $snapshot->data();
+
+            if ($data['result'] === 'accepted') {
+                $accepted[] = $data;
+            }
+
+            if ($data['result'] === 'used') {
+                $rejected[] = $data;
+            }
+        }
+
+        $this->assertCount(1, $accepted);
+        $this->assertCount(1, $rejected);
+
+        $this->assertSame(
+            $this->ticketIds[0],
+            $rejected[0]['ticketId']
+        );
+
+        $this->assertSame(
+            'ALREADY_USED',
+            $rejected[0]['reason']
+        );
+
+        $this->assertInventoryUnchanged();
+    }
+
+    public function test_hu16_invalid_scan_does_not_store_credentials(): void
+    {
+        $this->authenticate();
+
+        $token = 'private-invalid-qr-test';
+
+        $this->scan($token)
+            ->assertStatus(422)
+            ->assertJsonPath('reason', 'INVALID_QR');
+
+        $scans = [];
+
+        foreach (
+            $this->firestore
+                ->collection('ticket_scans')
+                ->where('eventId', '=', $this->eventId)
+                ->documents() as $snapshot
+        ) {
+            $scans[] = $snapshot->data();
+        }
+
+        $this->assertCount(1, $scans);
+
+        $scan = $scans[0];
+
+        $this->assertSame('invalid', $scan['result']);
+        $this->assertNull($scan['ticketId']);
+        $this->assertSame('INVALID_QR', $scan['reason']);
+
+        foreach ([
+            'qrValue',
+            'qrTokenHash',
+            'qrTokenEncrypted',
+            'password',
+            'email',
+            'cardNumber',
+        ] as $field) {
+            $this->assertArrayNotHasKey($field, $scan);
+        }
+
+        $this->assertStringNotContainsString(
+            $token,
+            json_encode($scan, JSON_THROW_ON_ERROR)
+        );
+
+        $this->assertUnused();
+    }
+
+    public function test_hu16_server_error_is_registered_safely(): void
+    {
+        $this->authenticate();
+
+        $secret = 'private-exception-message-test';
+
+        $service = Mockery::mock(TicketAccessService::class);
+
+        $service->shouldReceive('validate')
+            ->once()
+            ->andThrow(new \RuntimeException($secret));
+
+        $this->app->instance(
+            TicketAccessService::class,
+            $service
+        );
+
+        $this->scan()->assertStatus(500);
+
+        $errors = [];
+
+        foreach (
+            $this->firestore
+                ->collection('audit_logs')
+                ->where('eventId', '=', $this->eventId)
+                ->documents() as $snapshot
+        ) {
+            $data = $snapshot->data();
+
+            if (($data['result'] ?? null) === 'error') {
+                $errors[] = $data;
+            }
+        }
+
+        $this->assertCount(1, $errors);
+
+        $error = $errors[0];
+
+        $this->assertSame(
+            'qr_validation',
+            $error['action']
+        );
+
+        $this->assertSame(
+            $this->staffId,
+            $error['actorId']
+        );
+
+        $this->assertSame(
+            'RuntimeException',
+            $error['errorType']
+        );
+
+        $this->assertStringNotContainsString(
+            $secret,
+            json_encode($error, JSON_THROW_ON_ERROR)
+        );
+
+        $this->assertUnused();
+    }
+
+    public function test_hu16_admin_can_read_activity_over_http(): void
+    {
+        $this->authenticate();
+
+        $this->scan()->assertOk();
+
+        $this->authenticate($this->adminId);
+
+        $this->getJson(
+            '/api/admin/events/' .
+            $this->eventId .
+            '/activity'
+        )
+            ->assertOk()
+            ->assertJsonPath('pagination.total', 1)
+            ->assertJsonPath(
+                'activity.0.source',
+                'ticket_scans'
+            )
+            ->assertJsonPath(
+                'activity.0.result',
+                'accepted'
+            )
+            ->assertJsonPath(
+                'activity.0.resourceId',
+                $this->ticketIds[0]
+            );
+    }
+
+    public function test_hu16_non_admin_roles_cannot_read_activity(): void
+    {
+        foreach ([
+            $this->buyerId,
+            $this->sellerId,
+            $this->staffId,
+        ] as $uid) {
+            $this->authenticate($uid);
+
+            $this->getJson(
+                '/api/admin/events/' .
+                $this->eventId .
+                '/activity'
+            )->assertForbidden();
+        }
+    }
+
     protected function tearDown(): void
     {
+        // HU16: limpiar registros del evento de esta prueba.
+        if (
+            isset($this->firestore, $this->eventId) &&
+            app()->environment('testing') &&
+            getenv('FIRESTORE_EMULATOR_HOST') === '127.0.0.1:8080' &&
+            str_starts_with(
+                $this->firestore->collection('events')->name(),
+                'projects/demo-bluepass-hu04/databases/'
+            ) &&
+            str_starts_with($this->eventId, 'ticket-access-')
+        ) {
+            foreach (['ticket_scans', 'audit_logs'] as $collection) {
+                foreach (
+                    $this->firestore
+                        ->collection($collection)
+                        ->where('eventId', '=', $this->eventId)
+                        ->documents() as $snapshot
+                ) {
+                    $snapshot->reference()->delete();
+                }
+            }
+        }
+
         try {
             if (isset($this->firestore)) {
                 $deleted = [];

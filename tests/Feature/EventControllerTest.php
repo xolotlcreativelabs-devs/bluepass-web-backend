@@ -613,7 +613,9 @@ class EventControllerTest extends TestCase
                         $expectedFields
                     ) {
                         return is_array($data)
-                            && count($data) === 7
+                            && count($data) === 9
+                            && ($data['result'] ?? null) === 'success'
+                            && ($data['schemaVersion'] ?? null) === 1
                             && ($data['action'] ?? null) === 'created'
                             && ($data['resourceType'] ?? null) === 'events'
                             && ($data['resourceId'] ?? null) === 'evento-prueba'
@@ -803,7 +805,9 @@ class EventControllerTest extends TestCase
                             $changedField
                         ) {
                             return is_array($data)
-                                && count($data) === 7
+                                && count($data) === 9
+                                && ($data['result'] ?? null) === 'success'
+                                && ($data['schemaVersion'] ?? null) === 1
                                 && ($data['action'] ?? null) === 'updated'
                                 && ($data['resourceType'] ?? null) === 'events'
                                 && ($data['resourceId'] ?? null) === 'evento-prueba'

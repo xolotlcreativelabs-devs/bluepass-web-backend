@@ -451,6 +451,8 @@ class PresentialPurchaseClaimService
 
                 $transaction->create($auditRef, [
                     'action' => 'presential_purchase_claimed',
+                    'result' => 'success',
+                    'schemaVersion' => 1,
                     'resourceType' => 'orders',
                     'resourceId' => $orderId,
                     'actorId' => $uid,
