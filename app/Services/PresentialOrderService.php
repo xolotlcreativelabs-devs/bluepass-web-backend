@@ -25,6 +25,13 @@ class PresentialOrderService
         string $idempotencyKey,
         array $input
     ): array {
+        if (!PresentialSalesEnvironment::isEnabled()) {
+            return $this->failure(
+                503,
+                'Las ventas presenciales no estan habilitadas.'
+            );
+        }
+
         if (
             !$this->validId($sellerId) ||
             !$this->validId($eventId) ||
@@ -166,6 +173,28 @@ class PresentialOrderService
                     ($event['sellerId'] ?? null) !== $sellerId
                 ) {
                     return $this->failure(404, 'El evento no existe.');
+                }
+
+                // Comprobar los permisos de venta presencial.
+                if (!PresentialPaymentService::sellerAllowed($seller)) {
+                    return $this->failure(
+                        403,
+                        'El vendedor no tiene permiso para realizar ventas presenciales.'
+                    );
+                }
+
+                $settings = PresentialPaymentService::eventSettings(
+                    $event
+                );
+
+                if (
+                    !$settings['enabled'] ||
+                    (!$settings['cash'] && !$settings['externalTerminal'])
+                ) {
+                    return $this->failure(
+                        409,
+                        'Las ventas presenciales no estan habilitadas.'
+                    );
                 }
 
                 $buyer = $buyerSnapshot->exists()

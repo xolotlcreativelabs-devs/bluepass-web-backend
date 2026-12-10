@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Services\PresentialOrderService;
+use App\Services\PresentialSalesEnvironment;
 use Google\Cloud\Core\Exception\AbortedException;
 use Google\Cloud\Firestore\FirestoreClient;
 use Illuminate\Http\JsonResponse;
@@ -34,12 +35,8 @@ class PresentialOrderController extends Controller
             ], 403);
         }
 
-        // Mantener la operacion limitada al entorno de pruebas.
-        if (
-            !app()->environment(['local', 'testing']) ||
-            getenv('FIRESTORE_EMULATOR_HOST') !== '127.0.0.1:8080' ||
-            getenv('GOOGLE_CLOUD_PROJECT') !== 'demo-bluepass-hu04'
-        ) {
+        // Comprobar la habilitacion de ventas presenciales.
+        if (!PresentialSalesEnvironment::isEnabled()) {
             return $this->respond([
                 'message' => 'La venta presencial aun no esta habilitada.',
             ], 503);
