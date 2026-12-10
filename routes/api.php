@@ -398,3 +398,7 @@ require __DIR__ . '/ticket_access.php';
 
 // Directorio administrativo de eventos y reactivacion de personal.
 require __DIR__ . '/admin_events.php';
+
+
+// Directorio administrativo de noticias.
+require __DIR__ . '/admin_news.php';
