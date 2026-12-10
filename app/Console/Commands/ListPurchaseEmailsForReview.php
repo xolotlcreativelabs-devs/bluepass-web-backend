@@ -8,21 +8,18 @@ use Throwable;
 
 class ListPurchaseEmailsForReview extends Command
 {
-    /**
-     * Consultar correos que requieren revision manual.
-     */
     protected $signature = 'bluepass:emails-review
         {--limit=20 : Cantidad maxima de registros por consultar}';
 
     protected $description =
-        'Consultar correos interrumpidos o inciertos sin reenviarlos.';
+        'Consultar correos interrumpidos, inciertos o fallidos sin reenviarlos.';
 
     /**
      * Ejecutar la consulta de forma segura.
      */
     public function handle(FirestoreClient $firestore): int
     {
-        // Solo utilizar Firestore Emulator.
+        // Durante el desarrollo utilizar solamente el emulador.
         if (
             getenv('FIRESTORE_EMULATOR_HOST') !== '127.0.0.1:8080' ||
             getenv('GOOGLE_CLOUD_PROJECT') !== 'demo-bluepass-hu04'
@@ -63,9 +60,11 @@ class ListPurchaseEmailsForReview extends Command
 
             $rows = [];
 
-            // Consultar estados separados para evitar un
-            // indice compuesto adicional en Firestore.
-            foreach (['processing', 'uncertain'] as $status) {
+            // Consultar cada estado de forma independiente.
+            foreach (
+                ['processing', 'uncertain', 'failed']
+                as $status
+            ) {
                 $documents = $collection
                     ->where('status', '=', $status)
                     ->limit($limit)
@@ -80,26 +79,32 @@ class ListPurchaseEmailsForReview extends Command
 
                     if (
                         !is_array($data) ||
-                        ($data['type'] ?? null) !==
-                            'purchase_confirmation' ||
+                        ($data['type'] ?? null)
+                            !== 'purchase_confirmation' ||
                         ($data['status'] ?? null) !== $status
                     ) {
                         continue;
                     }
 
                     $orderId = $data['orderId'] ?? null;
+
                     $attempts = $data['attempts'] ?? null;
+
                     $errorCode = $data['lastErrorCode'] ?? null;
 
                     $rows[] = [
                         'emailId' => $document->id(),
+
                         'orderId' => is_string($orderId)
                             ? $orderId
                             : 'invalido',
+
                         'status' => $status,
+
                         'attempts' => is_int($attempts)
                             ? (string) $attempts
                             : 'invalido',
+
                         'errorCode' => is_string($errorCode)
                             ? $errorCode
                             : '-',
@@ -119,13 +124,13 @@ class ListPurchaseEmailsForReview extends Command
             usort(
                 $rows,
                 static function (array $a, array $b): int {
-                    $statusComparison = strcmp(
+                    $comparison = strcmp(
                         $a['status'],
                         $b['status']
                     );
 
-                    if ($statusComparison !== 0) {
-                        return $statusComparison;
+                    if ($comparison !== 0) {
+                        return $comparison;
                     }
 
                     return strcmp(
@@ -135,7 +140,6 @@ class ListPurchaseEmailsForReview extends Command
                 }
             );
 
-            // Mostrar como maximo el limite solicitado.
             $rows = array_slice($rows, 0, $limit);
 
             $tableRows = [];
@@ -161,6 +165,10 @@ class ListPurchaseEmailsForReview extends Command
                 $tableRows
             );
 
+            $this->info(
+                'Registros mostrados: ' . count($tableRows)
+            );
+
             $this->warn(
                 'Estos correos requieren revision manual.'
             );
@@ -171,8 +179,8 @@ class ListPurchaseEmailsForReview extends Command
             );
 
             return self::SUCCESS;
+
         } catch (Throwable $exception) {
-            // No mostrar datos internos de Firebase.
             $this->error(
                 'No fue posible consultar los correos.'
             );

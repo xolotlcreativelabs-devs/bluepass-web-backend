@@ -1,6 +1,7 @@
 <?php
 
 return [
+
     // Porcentaje de cargo por servicio.
     'service_fee_percent' => env(
         'BLUEPASS_SERVICE_FEE_PERCENT',
@@ -11,6 +12,22 @@ return [
     'purchase_emails_enabled' => env(
         'BLUEPASS_PURCHASE_EMAILS_ENABLED',
         false
+    ),
+
+    // Procesamiento automatico de correos.
+    'purchase_email_automation_enabled' => env(
+        'BLUEPASS_PURCHASE_EMAIL_AUTOMATION_ENABLED',
+        false
+    ),
+
+    // Destinatario autorizado durante las pruebas.
+    'purchase_email_automation_recipient' => env(
+        'BLUEPASS_PURCHASE_EMAIL_AUTOMATION_RECIPIENT'
+    ),
+
+    // Fecha de inicio autorizada para procesar correos.
+    'purchase_email_automation_start_at' => env(
+        'BLUEPASS_PURCHASE_EMAIL_AUTOMATION_START_AT'
     ),
 
     // Ventas presenciales.
@@ -30,4 +47,5 @@ return [
         'BLUEPASS_PRESENTIAL_PURCHASE_RECOVERY_ENABLED',
         false
     ),
+
 ];

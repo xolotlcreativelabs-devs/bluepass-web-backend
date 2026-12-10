@@ -61,7 +61,7 @@ class PurchaseConfirmationMailTest extends TestCase
         $mail->build();
 
         $this->assertSame(
-            'BluePass - Confirmacion de compra',
+            'BluePass - Confirmación de compra',
             $mail->subject
         );
 

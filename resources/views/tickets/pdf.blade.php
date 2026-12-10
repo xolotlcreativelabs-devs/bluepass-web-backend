@@ -8,124 +8,190 @@
     <style>
         @page {
             size: A4;
-            margin: 20mm;
+            margin: 18mm;
         }
 
         body {
             margin: 0;
             font-family: DejaVu Sans, sans-serif;
-            font-size: 12px;
-            color: #071a33;
+            font-size: 11px;
+            color: #172b4d;
         }
 
         .ticket {
-            border: 1px solid #cbd5e1;
+            border: 1px solid #cbd9eb;
         }
 
         .header {
-            padding: 25px;
-            background: #071a33;
-            color: white;
-            border-bottom: 4px solid #00c8f8;
+            padding: 20px;
+            background: #052D80;
+            color: #ffffff;
+            text-align: center;
+            border-bottom: 4px solid #08BCEB;
+        }
+
+        .brand-logo {
+            width: 270px;
+            height: auto;
         }
 
         .brand {
-            font-size: 30px;
+            font-size: 32px;
             font-weight: bold;
+            color: #ffffff;
         }
 
         .brand span {
-            color: #00c8f8;
+            color: #08BCEB;
         }
 
         .slogan {
-            margin-top: 5px;
+            margin-top: 10px;
             font-size: 9px;
-            letter-spacing: 1px;
-            color: #cbd5e1;
+            font-weight: bold;
+            letter-spacing: 0.7px;
+            color: #ffffff;
         }
 
         .body {
-            padding: 25px;
+            padding: 20px 24px;
         }
 
         .eyebrow {
-            color: #087d9f;
+            color: #052D80;
             font-size: 10px;
             font-weight: bold;
             text-transform: uppercase;
-            letter-spacing: 1px;
+            letter-spacing: 0.7px;
         }
 
-        h1 {
-            margin: 10px 0 24px;
-            font-size: 23px;
+        .event-name {
+            margin: 10px 0 18px;
+            font-size: 24px;
+            color: #052D80;
+            line-height: 1.3;
+            word-wrap: break-word;
         }
 
         .details {
             width: 100%;
             border-collapse: collapse;
+            table-layout: fixed;
+            border-top: 1px solid #dbe5f2;
         }
 
         .details td {
             width: 50%;
-            padding: 10px 12px 10px 0;
+            padding: 10px 8px 10px 0;
             vertical-align: top;
+            border-bottom: 1px solid #e7edf5;
+            word-wrap: break-word;
         }
 
         .label {
             font-size: 9px;
-            color: #64748b;
+            color: #526580;
             text-transform: uppercase;
         }
 
         .value {
             margin-top: 5px;
+            font-size: 11px;
             font-weight: bold;
+            color: #172b4d;
+        }
+
+        .ticket-number {
+            margin-top: 14px;
+            background: #edf3fb;
+            border-left: 4px solid #08BCEB;
+            padding: 10px 12px;
+        }
+
+        .ticket-number-table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        .ticket-number-value {
+            color: #052D80;
+            font-size: 18px;
+            font-weight: bold;
+            text-align: right;
         }
 
         .qr-section {
             border-top: 2px dashed #94a3b8;
-            padding: 25px;
-        }
-
-        .qr-table {
-            width: 100%;
-        }
-
-        .qr-cell {
-            width: 180px;
-            vertical-align: middle;
+            padding: 16px 24px 18px;
+            text-align: center;
         }
 
         .qr-image {
-            width: 165px;
-            height: 165px;
+            width: 180px;
+            height: 180px;
+            background: #ffffff;
         }
 
-        .qr-info {
-            vertical-align: middle;
-            padding-left: 15px;
+        .qr-title {
+            margin-top: 6px;
+            color: #052D80;
+            font-size: 12px;
+            font-weight: bold;
         }
 
         .identifier {
             font-size: 8px;
             word-wrap: break-word;
-            color: #334155;
+            color: #475569;
+            line-height: 1.5;
         }
 
         .warning {
-            margin-top: 15px;
+            margin-top: 10px;
             font-size: 10px;
             line-height: 1.6;
             color: #475569;
         }
 
+        .notice {
+            padding: 12px;
+            background: #edf3fb;
+            border-left: 4px solid #08BCEB;
+            margin-top: 16px;
+        }
+
         .footer {
-            background: #102747;
-            color: white;
-            padding: 16px;
+            background: #052D80;
+            color: #ffffff;
+            padding: 14px 20px;
             font-size: 9px;
+            text-align: center;
+            word-wrap: break-word;
+        }
+
+        .footer p {
+            margin: 6px 0 0;
+            font-size: 8px;
+            line-height: 1.5;
+        }
+
+        .private-code {
+            background: #edf3fb;
+            border: 1px solid #dbe5f2;
+            padding: 18px;
+            text-align: center;
+            font-size: 15px;
+            font-weight: bold;
+            color: #052D80;
+            word-wrap: break-word;
+        }
+
+        .private-label {
+            background: #edf3fb;
+            color: #052D80;
+            padding: 12px;
+            font-size: 11px;
+            font-weight: bold;
             text-align: center;
         }
 
@@ -137,111 +203,171 @@
 
 <body>
 
+@php
+    $logoPath = public_path('images/logo.png');
+    $logoData = null;
+
+    if (is_file($logoPath) && is_readable($logoPath)) {
+        $logoBytes = file_get_contents($logoPath);
+
+        if ($logoBytes !== false && $logoBytes !== '') {
+            $logoData = 'data:image/png;base64,' . base64_encode($logoBytes);
+        }
+    }
+@endphp
+
 @foreach ($entries as $entry)
 
     <div class="ticket">
 
+        <!-- Encabezado -->
         <div class="header">
-            <div class="brand">
-                Blue<span>Pass</span>
-            </div>
+
+            @if ($logoData)
+                <img
+                    class="brand-logo"
+                    src="{{ $logoData }}"
+                    alt="BluePass"
+                >
+            @else
+                <div class="brand">
+                    Blue<span>Pass</span>
+                </div>
+            @endif
 
             <div class="slogan">
-                TU ENTRADA A GRANDES MOMENTOS
+                "TU ENTRADA A GRANDES MOMENTOS"
             </div>
+
         </div>
 
+        <!-- Informacion del evento -->
         <div class="body">
 
             <div class="eyebrow">
-                Entrada confirmada
+                Boleto individual de acceso
             </div>
 
-            <h1>{{ $eventName }}</h1>
+            <h1 class="event-name">
+                {{ $eventName }}
+            </h1>
 
             <table class="details">
-                <tr>
-                    <td>
-                        <div class="label">Fecha y hora</div>
-                        <div class="value">{{ $eventDate }}</div>
-                    </td>
-
-                    <td>
-                        <div class="label">Lugar</div>
-                        <div class="value">{{ $eventVenue }}</div>
-                    </td>
-                </tr>
 
                 <tr>
                     <td>
-                        <div class="label">Tipo de entrada</div>
-                        <div class="value">{{ $entry['typeName'] }}</div>
-                    </td>
+                        <div class="label">
+                            Fecha y hora
+                        </div>
 
-                    <td>
-                        <div class="label">Comprador</div>
-                        <div class="value">{{ $buyerName }}</div>
-                    </td>
-                </tr>
-
-                <tr>
-                    <td>
-                        <div class="label">Número de boleto</div>
                         <div class="value">
-                            {{ $entry['position'] ?? 'Individual' }}
+                            {{ $eventDate }}
                         </div>
                     </td>
 
                     <td>
-                        <div class="label">Zona horaria</div>
-                        <div class="value">{{ $timezone }}</div>
+                        <div class="label">
+                            Lugar
+                        </div>
+
+                        <div class="value">
+                            {{ $eventVenue }}
+                        </div>
                     </td>
                 </tr>
+
+                <tr>
+                    <td>
+                        <div class="label">
+                            Tipo de entrada
+                        </div>
+
+                        <div class="value">
+                            {{ $entry['typeName'] }}
+                        </div>
+                    </td>
+
+                    <td>
+                        <div class="label">
+                            Comprador
+                        </div>
+
+                        <div class="value">
+                            {{ $buyerName }}
+                        </div>
+                    </td>
+                </tr>
+
+                <tr>
+                    <td colspan="2">
+                        <div class="label">
+                            Zona horaria
+                        </div>
+
+                        <div class="value">
+                            {{ $timezone }}
+                        </div>
+                    </td>
+                </tr>
+
             </table>
+
+            <div class="ticket-number">
+
+                <table class="ticket-number-table">
+                    <tr>
+                        <td>
+                            <div class="eyebrow">
+                                Número de boleto
+                            </div>
+                        </td>
+
+                        <td class="ticket-number-value">
+                            {{ $entry['position'] ?? 'Individual' }}
+                        </td>
+                    </tr>
+                </table>
+
+            </div>
 
         </div>
 
+        <!-- Codigo QR de acceso -->
         <div class="qr-section">
 
-            <table class="qr-table">
-                <tr>
-                    <td class="qr-cell">
-                        <img
-                            class="qr-image"
-                            src="{{ $entry['qrImage'] }}"
-                            alt="Código QR"
-                        >
-                    </td>
+            <img
+                class="qr-image"
+                src="{{ $entry['qrImage'] }}"
+                alt="Código QR de acceso"
+            >
 
-                    <td class="qr-info">
+            <div class="qr-title">
+                CÓDIGO DE ACCESO
+            </div>
 
-                        <div class="eyebrow">
-                            Código de acceso
-                        </div>
+            <p class="identifier">
+                {{ $entry['id'] }}
+            </p>
 
-                        <p class="identifier">
-                            {{ $entry['id'] }}
-                        </p>
-
-                        <p class="warning">
-                            Presenta este código QR al ingresar.
-                            Cada boleto permite un solo acceso.
-                            No compartas fotografías ni copias
-                            de tu código QR.
-                        </p>
-
-                    </td>
-                </tr>
-            </table>
+            <p class="warning">
+                Presenta este código QR al ingresar al evento.
+                Cada boleto permite un solo acceso.
+                No compartas fotografías ni copias de tu código QR.
+            </p>
 
         </div>
 
+        <!-- Pie del boleto -->
         <div class="footer">
-            BluePass · Boleto individual de acceso
+
+            <strong>
+                Válido para un solo acceso
+            </strong>
 
             <p>
                 Pedido: {{ $orderId }}
             </p>
+
         </div>
 
     </div>
@@ -252,6 +378,8 @@
 
 @endforeach
 
+{{-- Comprobante privado de recuperacion --}}
+
 @if (!empty($claimCode))
 
     <div class="page-break"></div>
@@ -259,65 +387,109 @@
     <div class="ticket">
 
         <div class="header">
-            <div class="brand">
-                Blue<span>Pass</span>
-            </div>
+
+            @if ($logoData)
+                <img
+                    class="brand-logo"
+                    src="{{ $logoData }}"
+                    alt="BluePass"
+                >
+            @else
+                <div class="brand">
+                    Blue<span>Pass</span>
+                </div>
+            @endif
 
             <div class="slogan">
-                TU ENTRADA A GRANDES MOMENTOS
+                "TU ENTRADA A GRANDES MOMENTOS"
             </div>
+
+        </div>
+
+        <div class="private-label">
+            COMPROBANTE PRIVADO DE COMPRA
         </div>
 
         <div class="body">
 
             <div class="eyebrow">
-                Comprobante privado
+                Recuperación de compra presencial
             </div>
 
-            <h1>Vincula tu compra a BluePass</h1>
+            <h1 class="event-name">
+                Vincula tu compra
+            </h1>
 
-            <p>
+            <p style="line-height:1.7;">
                 Conserva este comprobante si deseas asociar
                 tus boletos a una cuenta posteriormente.
             </p>
 
-            <div class="label">
-                Numero de pedido
+            <div style="margin-top:24px;">
+
+                <div class="label">
+                    Número de pedido
+                </div>
+
+                <p class="identifier">
+                    {{ $orderId }}
+                </p>
+
             </div>
 
-            <p class="identifier">
-                {{ $orderId }}
-            </p>
+            <div style="margin-top:24px;">
 
-            <div class="label">
-                Codigo privado de recuperacion
+                <div class="label">
+                    Código privado de recuperación
+                </div>
+
+                <p class="private-code">
+                    {{ $claimCode }}
+                </p>
+
             </div>
 
-            <p style="font-size:16px;font-weight:bold;color:#087d9f;">
-                {{ $claimCode }}
-            </p>
+            <div class="notice">
 
-            <p>
-                Crea una cuenta en BluePass, verifica tu correo
-                electronico e introduce estos datos en la
-                opcion de vincular una compra presencial.
-            </p>
+                <div class="eyebrow">
+                    ¿Cómo recuperar tu compra?
+                </div>
+
+                <p style="line-height:1.7;">
+                    1. Crea una cuenta.
+                </p>
+
+                <p style="line-height:1.7;">
+                    2. Verifica tu correo electrónico.
+                </p>
+
+                <p style="line-height:1.7;">
+                    3. Ingresa a la opción de vincular
+                    una compra presencial.
+                </p>
+
+                <p style="line-height:1.7;">
+                    4. Introduce tu número de pedido y
+                    código privado de recuperación.
+                </p>
+
+            </div>
 
             <p class="warning">
                 No compartas este comprobante. Cualquier persona
-                que obtenga el codigo podria intentar vincular
-                la compra antes que tu.
+                que obtenga el código podría intentar vincular
+                la compra antes que tú.
             </p>
 
             <p class="warning">
                 Este documento no es un boleto de acceso.
-                Presenta los codigos QR de tus entradas.
+                Presenta los códigos QR de tus entradas.
             </p>
 
         </div>
 
         <div class="footer">
-            BluePass - Comprobante privado de compra
+            Documento privado. No compartir.
         </div>
 
     </div>
