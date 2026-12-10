@@ -402,3 +402,6 @@ require __DIR__ . '/admin_events.php';
 
 // Directorio administrativo de noticias.
 require __DIR__ . '/admin_news.php';
+
+// Atencion administrativa de incidencias.
+require __DIR__ . '/admin_support.php';
