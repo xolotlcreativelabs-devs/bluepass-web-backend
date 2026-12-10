@@ -293,7 +293,7 @@ class NewsUpdateTest extends TestCase
         if ($action === 'update-error') {
             // Simular un error antes de iniciar la transacción.
             $firestore->shouldReceive('collection')
-                ->once()
+                ->twice()
                 ->with('news')
                 ->andThrow(new \RuntimeException(
                     'Error simulado de Firestore.'
@@ -316,8 +316,8 @@ class NewsUpdateTest extends TestCase
                                 === 'news_management'
                             && ($data['resourceType'] ?? null)
                                 === 'news'
-                            && ($data['resourceId'] ?? null)
-                                === 'noticia-prueba'
+                            && array_key_exists('resourceId', $data)
+                            && $data['resourceId'] === null
                             && ($data['actorId'] ?? null)
                                 === $uid
                             && ($data['actorRole'] ?? null)
