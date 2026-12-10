@@ -382,6 +382,71 @@ class NewsImageControllerTest extends TestCase
             );
     }
 
+    public function test_cover_upload_handles_closed_storage_stream(): void
+    {
+        $this->mockUser('admin');
+
+        $this->mockNewsUpload();
+
+        $bucket = Mockery::mock(Bucket::class);
+
+        $bucket->shouldReceive('upload')
+            ->once()
+            ->andReturnUsing(function ($stream, $options) {
+                $this->assertTrue(is_resource($stream));
+
+                $this->assertStringStartsWith(
+                    'news/noticia-prueba/cover/',
+                    $options['name']
+                );
+
+                $this->assertSame(
+                    'image/png',
+                    $options['metadata']['contentType']
+                );
+
+                // Simular que la biblioteca de Storage
+                // cierra el recurso despues de subirlo.
+                fclose($stream);
+
+                return Mockery::mock(StorageObject::class);
+            });
+
+        $bucket->shouldNotReceive('object');
+
+        $storage = Mockery::mock(Storage::class);
+
+        $storage->shouldReceive('getBucket')
+            ->once()
+            ->andReturn($bucket);
+
+        $this->app->instance(
+            Storage::class,
+            $storage
+        );
+
+        $this->withToken('token-ficticio')
+            ->post(
+                self::COVER_URL,
+                ['image' => $this->validImage()],
+                ['Accept' => 'application/json']
+            )
+            ->assertStatus(200)
+            ->assertJsonPath(
+                'message',
+                'Portada guardada correctamente.'
+            )
+            ->assertJsonPath('image.type', 'cover')
+            ->assertJsonPath(
+                'image.mimeType',
+                'image/png'
+            )
+            ->assertJsonPath(
+                'image.url',
+                self::COVER_URL
+            );
+    }
+
     public function test_admin_can_replace_existing_cover(): void
     {
         $this->mockUser('admin');

@@ -114,7 +114,10 @@ class NewsImageController extends Controller
 
                 $uploaded = true;
             } finally {
-                fclose($stream);
+                // Storage puede haber cerrado el recurso.
+                if (is_resource($stream)) {
+                    fclose($stream);
+                }
             }
 
             $previousPath = $firestore->runTransaction(
@@ -209,6 +212,8 @@ class NewsImageController extends Controller
             Log::error('Error al guardar portada de noticia', [
                 'newsId' => $id,
                 'exception' => get_class($exception),
+                'file' => basename($exception->getFile()),
+                'line' => $exception->getLine(),
             ]);
 
             return response()->json([
