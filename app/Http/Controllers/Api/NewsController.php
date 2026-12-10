@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Services\AuditLogger;
+use App\Services\NewsCategoryService;
 use DateTimeInterface;
 use Google\Cloud\Core\Timestamp;
 use Google\Cloud\Firestore\FieldValue;
@@ -48,6 +49,7 @@ class NewsController extends Controller
             'title',
             'content',
             'summary',
+            'category',
         ];
 
         $unauthorizedFields = array_diff(
@@ -75,6 +77,7 @@ class NewsController extends Controller
                 'min:10',
                 'max:10000',
             ],
+            'category' => ['sometimes', 'nullable', 'string', 'min:2', 'max:80'],
             'summary' => [
                 'nullable',
                 'string',
@@ -116,6 +119,26 @@ class NewsController extends Controller
         }
 
         try {
+            if (isset($data['category'])) {
+                $category = app(NewsCategoryService::class)->resolve(
+                    $firestore,
+                    $data['category']
+                );
+
+                if ($category === null) {
+                    return response()->json([
+                        'message' => 'La categoria no existe.',
+                        'errors' => [
+                            'category' => [
+                                'Selecciona una categoria existente.',
+                            ],
+                        ],
+                    ], 422);
+                }
+
+                $data['category'] = $category;
+            }
+
             // Preparar las referencias de Firestore.
             $document = $firestore
                 ->collection('news')
@@ -137,6 +160,10 @@ class NewsController extends Controller
                 'createdAt' => FieldValue::serverTimestamp(),
                 'updatedAt' => FieldValue::serverTimestamp(),
             ];
+
+            if (array_key_exists('category', $data)) {
+                $news['category'] = $data['category'];
+            }
 
             // Preparar la auditoría con el servicio centralizado.
             $auditData = $auditLogger->prepare(
@@ -179,6 +206,7 @@ class NewsController extends Controller
                     'title' => $news['title'],
                     'content' => $news['content'],
                     'summary' => $news['summary'],
+                    'category' => $news['category'] ?? null,
                     'status' => 'draft',
                 ],
             ], 201);
@@ -230,6 +258,7 @@ class NewsController extends Controller
                     'id' => $newsId,
                     'title' => $data['title'] ?? null,
                     'summary' => $data['summary'] ?? null,
+                    'category' => app(NewsCategoryService::class)->clean($data['category'] ?? null),
                     'content' => $data['content'] ?? null,
                     'imageUrl' => $this->resolveImageUrl($newsId, $data),
                     'publishedAt' => $this->formatDate($data['publishedAt'] ?? null),
@@ -299,6 +328,7 @@ class NewsController extends Controller
                     'title' => $data['title'] ?? null,
                     'content' => $data['content'] ?? null,
                     'summary' => $data['summary'] ?? null,
+                    'category' => app(NewsCategoryService::class)->clean($data['category'] ?? null),
                     'imageUrl' => $this->resolveImageUrl($id, $data),
                     'publishedAt' => $this->formatDate($data['publishedAt'] ?? null),
                     'status' => 'published',
@@ -353,6 +383,7 @@ class NewsController extends Controller
             'title',
             'content',
             'summary',
+            'category',
         ];
 
         $unauthorizedFields = array_diff(
@@ -388,6 +419,7 @@ class NewsController extends Controller
                 'min:10',
                 'max:10000',
             ],
+            'category' => ['sometimes', 'nullable', 'string', 'min:2', 'max:80'],
             'summary' => [
                 'sometimes',
                 'nullable',
@@ -433,6 +465,26 @@ class NewsController extends Controller
         }
 
         try {
+            if (isset($data['category'])) {
+                $category = app(NewsCategoryService::class)->resolve(
+                    $firestore,
+                    $data['category']
+                );
+
+                if ($category === null) {
+                    return response()->json([
+                        'message' => 'La categoria no existe.',
+                        'errors' => [
+                            'category' => [
+                                'Selecciona una categoria existente.',
+                            ],
+                        ],
+                    ], 422);
+                }
+
+                $data['category'] = $category;
+            }
+
             // Buscar la referencia de la noticia.
             $document = $firestore
                 ->collection('news')
@@ -519,6 +571,7 @@ class NewsController extends Controller
                                 'id' => $id,
                                 'authorId' => $news['authorId'] ?? null,
                                 'status' => $news['status'] ?? null,
+                                'category' => app(NewsCategoryService::class)->clean($news['category'] ?? null),
                             ],
                             $data
                         ),

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\NewsCategoryService;
 use DateTimeInterface;
 use Google\Cloud\Core\Timestamp;
 use Google\Cloud\Firestore\FirestoreClient;
@@ -45,6 +46,7 @@ class AdminNewsController extends Controller
             'search' => 'nullable|string|max:180',
             'status' => 'nullable|in:all,draft,published,unpublished',
             'authorId' => 'nullable|string|max:128',
+            'category' => 'nullable|string|min:2|max:80',
             'page' => 'sometimes|integer|min:1|max:1000000',
             'perPage' => 'sometimes|integer|min:1|max:100',
             'sortBy' => 'sometimes|in:title,createdAt,updatedAt,publishedAt',
@@ -66,6 +68,7 @@ class AdminNewsController extends Controller
 
         $status = $filters['status'] ?? 'all';
         $authorId = $filters['authorId'] ?? null;
+        $category = $filters['category'] ?? null;
         $page = (int) ($filters['page'] ?? 1);
         $perPage = (int) ($filters['perPage'] ?? 10);
         $sortBy = $filters['sortBy'] ?? 'createdAt';
@@ -132,6 +135,16 @@ class AdminNewsController extends Controller
                 if (
                     $search !== '' &&
                     !$this->matchesSearch($id, $data, $search)
+                ) {
+                    continue;
+                }
+
+                if (
+                    $category !== null &&
+                    !app(NewsCategoryService::class)->matches(
+                        $data['category'] ?? null,
+                        $category
+                    )
                 ) {
                     continue;
                 }
@@ -401,6 +414,9 @@ class AdminNewsController extends Controller
             'id' => $id,
             'title' => $data['title'] ?? null,
             'summary' => $data['summary'] ?? null,
+            'category' => app(NewsCategoryService::class)->clean(
+                $data['category'] ?? null
+            ),
             'content' => $data['content'] ?? null,
             'authorId' => $data['authorId'] ?? null,
             'status' => $data['status'] ?? null,
