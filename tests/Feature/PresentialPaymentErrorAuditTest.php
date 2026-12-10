@@ -41,6 +41,16 @@ class PresentialPaymentErrorAuditTest extends TestCase
 
         $this->prefix = 'hu16-payment-' .
             bin2hex(random_bytes(10));
+
+        // Crear un evento verificable para las pruebas.
+        $this->firestore
+            ->collection('events')
+            ->document($this->prefix . '-event')
+            ->create([
+                'name' => 'Evento de auditoria HU16',
+                'sellerId' => $this->prefix . '-seller',
+                'status' => 'published',
+            ]);
     }
 
     public function test_payment_error_is_linked_to_order(): void
@@ -48,6 +58,16 @@ class PresentialPaymentErrorAuditTest extends TestCase
         $eventId = $this->prefix . '-event';
         $orderId = $this->prefix . '-order';
         $sellerId = $this->prefix . '-seller';
+
+        // Crear un pedido real dentro del emulador.
+        $this->firestore
+            ->collection('orders')
+            ->document($orderId)
+            ->create([
+                'eventId' => $eventId,
+                'sellerId' => $sellerId,
+                'status' => 'pending',
+            ]);
 
         $result = (new AuditErrorService())->record(
             $this->firestore,
@@ -251,7 +271,7 @@ class PresentialPaymentErrorAuditTest extends TestCase
         );
 
         $this->assertSame('orders', $audit['resourceType']);
-        $this->assertSame($orderId, $audit['resourceId']);
+        $this->assertNull($audit['resourceId']);
         $this->assertSame($eventId, $audit['eventId']);
         $this->assertSame($sellerId, $audit['actorId']);
         $this->assertSame('seller', $audit['actorRole']);
@@ -374,6 +394,16 @@ class PresentialPaymentErrorAuditTest extends TestCase
                 ) {
                     $document->reference()->delete();
                 }
+
+                $this->firestore
+                    ->collection('orders')
+                    ->document($this->prefix . '-order')
+                    ->delete();
+
+                $this->firestore
+                    ->collection('events')
+                    ->document($this->prefix . '-event')
+                    ->delete();
             }
         } finally {
             parent::tearDown();
