@@ -188,6 +188,25 @@ class MultiTicketIssuanceService
             );
         }
 
+        $unassignedBuyer = PresentialBuyerService::isInternalId(
+            $order['userId'] ?? null
+        );
+
+        if ($unassignedBuyer) {
+            $buyerService = new PresentialBuyerService();
+
+            if (
+                $presentialPayment === null ||
+                !PresentialSalesEnvironment::guestSalesEnabled() ||
+                !$buyerService->validUnassignedOrder($order, $orderId)
+            ) {
+                throw new \DomainException(
+                    'La emision del comprador no esta autorizada.',
+                    403
+                );
+            }
+        }
+
         // Autorizar el cobro presencial dentro de la transaccion.
         $authorizedPresentialPayment = null;
 
@@ -533,6 +552,42 @@ class MultiTicketIssuanceService
             ]
         );
 
+        // Permitir la vinculacion de compras de invitados
+        // solamente despues de confirmar el cobro.
+        if (
+            $unassignedBuyer &&
+            ($order['buyerMode'] ?? null) === 'guest'
+        ) {
+            $transaction->update($orderDocument, [
+                [
+                    'path' => 'guestClaimEmail',
+                    'value' => $buyerEmail,
+                ],
+            ]);
+        }
+
+        // Generar una credencial privada para compras anonimas.
+        if (
+            $unassignedBuyer &&
+            ($order['buyerMode'] ?? null) === 'anonymous'
+        ) {
+            $claimCode = (new PresentialClaimCodeService())
+                ->generate();
+
+            $transaction->update($orderDocument, [
+                [
+                    'path' => 'claimCodeHash',
+                    'value' => $claimCode['hash'],
+                ],
+                [
+                    'path' => 'claimCodeEncrypted',
+                    'value' => $claimCode['encrypted'],
+                ],
+            ]);
+        }
+
+
+
         // Emitir un boleto individual por entrada.
         foreach ($ticketDocuments as $ticketData) {
             $token = $this->qrToken->generate();
@@ -603,19 +658,29 @@ class MultiTicketIssuanceService
             ]);
         }
 
-        // Registrar la notificacion sin duplicarla.
-        $this->notificationService
-            ->createConfirmedPurchase(
-                $transaction,
-                $orderId,
-                $validation['userId'],
-                $ticketIds,
-                $timestamp
-            );
+        // Notificar solo cuando existe una cuenta asociada.
+        if (!$unassignedBuyer) {
+            $this->notificationService
+                ->createConfirmedPurchase(
+                    $transaction,
+                    $orderId,
+                    $validation['userId'],
+                    $ticketIds,
+                    $timestamp
+                );
+        }
 
         // Registrar el correo pendiente.
         // No enviarlo dentro de la transaccion.
-        if ($canRegisterEmail) {
+        // El correo para invitados se habilitara junto
+        // con la entrega de los boletos en PDF.
+        if (
+            $canRegisterEmail &&
+            (
+                !$unassignedBuyer ||
+                ($order['buyerMode'] ?? null) === 'guest'
+            )
+        ) {
             $this->emailOutbox->createPending(
                 $transaction,
                 $orderId,

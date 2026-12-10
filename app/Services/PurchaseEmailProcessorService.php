@@ -265,6 +265,10 @@ class PurchaseEmailProcessorService
                     'recipientName' => $recipientName,
                     'orderId' => $orderId,
                     'ticketCount' => $ticketCount,
+                    'guestPurchase' =>
+                        ($order['buyerMode'] ?? null) === 'guest',
+                    'presentialPurchase' =>
+                        ($order['channel'] ?? null) === 'presencial',
                 ];
             }
         );
@@ -282,11 +286,24 @@ class PurchaseEmailProcessorService
         // Esta operacion NO debe reintentarse
         // automaticamente porque podria duplicarse.
         try {
+            $pdf = null;
+
+            if ($claim['presentialPurchase']) {
+                $pdf = app(
+                    PurchaseTicketAttachmentService::class
+                )->generate(
+                    $claim['orderId'],
+                    $claim['recipientEmail']
+                );
+            }
+
             Mail::to($claim['recipientEmail'])->send(
                 new PurchaseConfirmationMail(
                     $claim['recipientName'],
                     $claim['orderId'],
-                    $claim['ticketCount']
+                    $claim['ticketCount'],
+                    $pdf,
+                    $claim['guestPurchase']
                 )
             );
         } catch (Throwable $exception) {

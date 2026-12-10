@@ -572,12 +572,39 @@ class PresentialPaymentService
         $this->requireId($buyerId);
         $this->requireId($reservationId);
 
-        $this->profile(
-            $transaction,
-            $firestore,
-            $buyerId,
-            'customer'
-        );
+        $buyerMode = $order['buyerMode'] ?? 'registered';
+
+        if ($buyerMode === PresentialBuyerService::REGISTERED) {
+            if (PresentialBuyerService::isInternalId($buyerId)) {
+                throw new DomainException(
+                    'Comprador no autorizado.',
+                    409
+                );
+            }
+
+            $this->profile(
+                $transaction,
+                $firestore,
+                $buyerId,
+                'customer'
+            );
+        } else {
+            if (!PresentialSalesEnvironment::guestSalesEnabled()) {
+                throw new DomainException(
+                    'La modalidad de comprador aun no esta habilitada.',
+                    503
+                );
+            }
+
+            $buyerService = new PresentialBuyerService();
+
+            if (!$buyerService->validUnassignedOrder($order, $orderId)) {
+                throw new DomainException(
+                    'Los datos del comprador no son validos.',
+                    409
+                );
+            }
+        }
 
         $reservation = $this->read(
             $transaction,
@@ -601,6 +628,7 @@ class PresentialPaymentService
             ($reservation['channel'] ?? null) !== 'presencial' ||
             ($reservation['orderId'] ?? null) !== $orderId ||
             ($reservation['userId'] ?? null) !== $buyerId ||
+            ($reservation['buyerMode'] ?? 'registered') !== $buyerMode ||
             ($reservation['eventId'] ?? null) !== $eventId ||
             $orderExpiration === null ||
             $reservationExpiration === null ||
