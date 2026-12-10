@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\AdminNewsController;
+use App\Http\Controllers\Api\NewsCategoryController;
 use Illuminate\Support\Facades\Route;
 
 // Consultas administrativas de noticias.
@@ -13,6 +14,12 @@ Route::middleware([
     Route::get(
         '/admin/news',
         [AdminNewsController::class, 'index']
+    );
+
+    // Categorias existentes de BluePass.
+    Route::get(
+        '/admin/news/categories',
+        [NewsCategoryController::class, 'index']
     );
 
     // Detalle administrativo.
