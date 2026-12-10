@@ -175,6 +175,19 @@ class MultiTicketIssuanceService
             }
         }
 
+        // Impedir confirmaciones presenciales reales sin
+        // pasar por el mecanismo de cobro autorizado.
+        if (
+            ($order['channel'] ?? null) === 'presencial' &&
+            $presentialPayment === null &&
+            !PresentialSalesEnvironment::isSimulation()
+        ) {
+            throw new \DomainException(
+                'Se requiere una confirmacion autorizada del cobro presencial.',
+                403
+            );
+        }
+
         // Autorizar el cobro presencial dentro de la transaccion.
         $authorizedPresentialPayment = null;
 

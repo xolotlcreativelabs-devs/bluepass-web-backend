@@ -25,6 +25,13 @@ class PresentialOrderService
         string $idempotencyKey,
         array $input
     ): array {
+        if (!PresentialSalesEnvironment::isEnabled()) {
+            return $this->failure(
+                503,
+                'Las ventas presenciales no estan habilitadas.'
+            );
+        }
+
         if (
             !$this->validId($sellerId) ||
             !$this->validId($eventId) ||

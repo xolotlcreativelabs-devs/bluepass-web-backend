@@ -85,7 +85,7 @@ class PresentialPaymentReportService
                 !== 'operator_confirmation' ||
             ($payment['paymentReference'] ?? null)
                 !== $reference ||
-            ($payment['simulation'] ?? null) !== true
+            !is_bool($payment['simulation'] ?? null)
         ) {
             return null;
         }
@@ -177,7 +177,7 @@ class PresentialPaymentReportService
             'confirmedAt' => $confirmedAt->format(
                 DateTimeInterface::ATOM
             ),
-            'simulation' => true,
+            'simulation' => $payment['simulation'],
             'providerReconciled' => false,
         ];
     }

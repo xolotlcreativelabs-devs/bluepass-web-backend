@@ -243,7 +243,7 @@ class PresentialPaymentController extends Controller
     private function execute(callable $operation): JsonResponse
     {
         try {
-            PresentialPaymentService::ensureEmulator();
+            PresentialPaymentService::ensureEnabled();
 
             return $this->respond(
                 $operation(),

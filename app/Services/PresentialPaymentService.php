@@ -16,18 +16,9 @@ class PresentialPaymentService
     ) {
     }
 
-    public static function ensureEmulator(): void
+    public static function ensureEnabled(): void
     {
-        if (
-            !app()->environment(['local', 'testing']) ||
-            getenv('FIRESTORE_EMULATOR_HOST') !== '127.0.0.1:8080' ||
-            getenv('GOOGLE_CLOUD_PROJECT') !== 'demo-bluepass-hu04'
-        ) {
-            throw new DomainException(
-                'Los cobros presenciales aun no estan habilitados.',
-                503
-            );
-        }
+        PresentialSalesEnvironment::ensureEnabled();
     }
 
     public static function sellerAllowed(array $seller): bool
@@ -61,7 +52,7 @@ class PresentialPaymentService
         string $eventId,
         ?array $input = null
     ): array {
-        self::ensureEmulator();
+        self::ensureEnabled();
 
         $this->requireId($sellerId);
         $this->requireId($eventId);
@@ -113,7 +104,7 @@ class PresentialPaymentService
                         'settings' => $current,
                         'effectiveEnabled' =>
                             $allowed && $current['enabled'],
-                        'simulation' => true,
+                        'simulation' => PresentialSalesEnvironment::isSimulation(),
                     ];
                 }
 
@@ -166,7 +157,7 @@ class PresentialPaymentService
                             'previousSettings' => $current,
                             'newSettings' => $next,
                             'changedFields' => ['presentialSales'],
-                            'simulation' => true,
+                            'simulation' => PresentialSalesEnvironment::isSimulation(),
                             'createdAt' => $now,
                         ]
                     );
@@ -180,7 +171,7 @@ class PresentialPaymentService
                     'effectiveEnabled' =>
                         $allowed && $next['enabled'],
                     'changed' => $changed,
-                    'simulation' => true,
+                    'simulation' => PresentialSalesEnvironment::isSimulation(),
                 ];
             }
         );
@@ -192,7 +183,7 @@ class PresentialPaymentService
         string $sellerId,
         bool $allowed
     ): array {
-        self::ensureEmulator();
+        self::ensureEnabled();
 
         $this->requireId($adminId);
         $this->requireId($sellerId);
@@ -270,7 +261,7 @@ class PresentialPaymentService
                             'changedFields' => [
                                 'presentialPaymentsAllowed',
                             ],
-                            'simulation' => true,
+                            'simulation' => PresentialSalesEnvironment::isSimulation(),
                             'createdAt' => $now,
                         ]
                     );
@@ -281,7 +272,7 @@ class PresentialPaymentService
                     'sellerId' => $sellerId,
                     'presentialPaymentsAllowed' => $allowed,
                     'changed' => $changed,
-                    'simulation' => true,
+                    'simulation' => PresentialSalesEnvironment::isSimulation(),
                 ];
             }
         );
@@ -294,7 +285,7 @@ class PresentialPaymentService
         array $input,
         MultiTicketIssuanceService $issuer
     ): array {
-        self::ensureEmulator();
+        self::ensureEnabled();
 
         $this->requireId($sellerId);
         $this->requireId($eventId);
@@ -331,7 +322,7 @@ class PresentialPaymentService
 
         $result['paymentMethod'] = $method;
         $result['verificationType'] = 'operator_confirmation';
-        $result['simulation'] = true;
+        $result['simulation'] = PresentialSalesEnvironment::isSimulation();
 
         return $result;
     }
@@ -348,7 +339,7 @@ class PresentialPaymentService
         string $paymentReference,
         array $context
     ): array {
-        self::ensureEmulator();
+        self::ensureEnabled();
 
         $sellerId = $context['sellerId'] ?? null;
         $eventId = $context['eventId'] ?? null;
@@ -507,7 +498,7 @@ class PresentialPaymentService
             'currency' => 'MXN',
             'status' => 'approved',
             'confirmedBy' => $sellerId,
-            'simulation' => true,
+            'simulation' => PresentialSalesEnvironment::isSimulation(),
         ];
 
         // Comprobar que una solicitud repetida corresponde
@@ -639,7 +630,7 @@ class PresentialPaymentService
         array $authorized,
         Timestamp $timestamp
     ): void {
-        self::ensureEmulator();
+        self::ensureEnabled();
 
         if ($authorized['alreadyConfirmed'] === true) {
             return;
@@ -673,7 +664,7 @@ class PresentialPaymentService
                 'currency' => 'MXN',
                 'verificationType' => 'operator_confirmation',
                 'newStatus' => 'approved',
-                'simulation' => true,
+                'simulation' => PresentialSalesEnvironment::isSimulation(),
                 'createdAt' => $timestamp,
             ]
         );
