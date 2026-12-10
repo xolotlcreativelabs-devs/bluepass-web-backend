@@ -17,35 +17,29 @@ class PurchaseEmailProcessorService
 {
     private const MAX_TRANSACTION_ATTEMPTS = 8;
 
+    private const MAX_PREPARATION_ATTEMPTS = 3;
+
     public function __construct(
         private FirestoreClient $firestore
     ) {
     }
 
     /**
-     * Procesar un correo pendiente de confirmacion.
-     *
-     * El envio esta deshabilitado de manera predeterminada.
+     * Procesar una confirmacion de compra pendiente.
      */
-    public function process(string $emailId): array
-    {
-        if (
-            preg_match(
-                '/^[a-f0-9]{64}$/D',
-                $emailId
-            ) !== 1
-        ) {
+    public function process(
+        string $emailId,
+        ?string $expectedRecipient = null,
+        ?DateTimeImmutable $notBefore = null
+    ): array {
+        if (preg_match('/^[a-f0-9]{64}$/D', $emailId) !== 1) {
             throw new RuntimeException(
                 'El identificador del correo no es valido.'
             );
         }
 
-        // No enviar correos sin autorizacion explicita.
         if (
-            config(
-                'bluepass.purchase_emails_enabled',
-                false
-            ) !== true
+            config('bluepass.purchase_emails_enabled', false) !== true
         ) {
             return [
                 'emailId' => $emailId,
@@ -54,17 +48,12 @@ class PurchaseEmailProcessorService
             ];
         }
 
-        // El transportador log no entrega mensajes reales.
         $mailer = config('mail.default');
 
         if (
             !is_string($mailer) ||
-            $mailer === '' ||
-            $mailer === 'log' ||
-            (
-                $mailer === 'array' &&
-                !app()->environment('testing')
-            )
+            !in_array($mailer, ['smtp', 'array'], true) ||
+            ($mailer === 'array' && !app()->environment('testing'))
         ) {
             return [
                 'emailId' => $emailId,
@@ -80,24 +69,23 @@ class PurchaseEmailProcessorService
         $claimId = bin2hex(random_bytes(16));
 
         // Reservar el correo mediante una transaccion.
-        // Un conflicto solo debe reintentar la reserva,
-        // nunca el envio del mensaje.
         $claim = $this->runTransactionWithRetry(
             function (Transaction $transaction) use (
                 $document,
-                $claimId
+                $claimId,
+                $expectedRecipient,
+                $notBefore,
+                $emailId
             ): array {
-                $emailSnapshot = $transaction->snapshot(
-                    $document
-                );
+                $snapshot = $transaction->snapshot($document);
 
-                if (!$emailSnapshot->exists()) {
+                if (!$snapshot->exists()) {
                     throw new RuntimeException(
                         'El correo pendiente no existe.'
                     );
                 }
 
-                $email = $emailSnapshot->data();
+                $email = $snapshot->data();
 
                 if (!is_array($email)) {
                     throw new RuntimeException(
@@ -107,12 +95,11 @@ class PurchaseEmailProcessorService
 
                 $status = $email['status'] ?? null;
 
-                // Nunca reenviar un correo previamente
-                // aceptado, incierto o en procesamiento.
+                // Nunca reenviar mensajes aceptados o inciertos.
                 if (
                     in_array(
                         $status,
-                        ['accepted', 'processing', 'uncertain'],
+                        ['accepted', 'processing', 'uncertain', 'failed'],
                         true
                     )
                 ) {
@@ -129,8 +116,7 @@ class PurchaseEmailProcessorService
                 }
 
                 if (
-                    ($email['type'] ?? null)
-                    !== 'purchase_confirmation'
+                    ($email['type'] ?? null) !== 'purchase_confirmation'
                 ) {
                     throw new RuntimeException(
                         'El tipo de correo no es valido.'
@@ -165,6 +151,95 @@ class PurchaseEmailProcessorService
                     );
                 }
 
+                $expectedId = hash(
+                    'sha256',
+                    'purchase_confirmation:' . $orderId
+                );
+
+                if (!hash_equals($expectedId, $emailId)) {
+                    throw new RuntimeException(
+                        'El identificador no coincide con el pedido.'
+                    );
+                }
+
+                // Limitar los destinatarios durante las pruebas.
+                if (
+                    $expectedRecipient !== null &&
+                    $recipientEmail !== $expectedRecipient
+                ) {
+                    return [
+                        'ready' => false,
+                        'status' => 'excluded',
+                    ];
+                }
+
+                // No procesar correos anteriores a la activacion.
+                if ($notBefore !== null) {
+                    $createdAt = $email['createdAt'] ?? null;
+
+                    if (
+                        !$createdAt instanceof Timestamp ||
+                        $createdAt->get() < $notBefore
+                    ) {
+                        return [
+                            'ready' => false,
+                            'status' => 'excluded',
+                        ];
+                    }
+                }
+
+                $nextAttemptAt = $email['nextAttemptAt'] ?? null;
+
+                if (
+                    $nextAttemptAt !== null &&
+                    !$nextAttemptAt instanceof Timestamp
+                ) {
+                    throw new RuntimeException(
+                        'La fecha de reintento no es valida.'
+                    );
+                }
+
+                if (
+                    $nextAttemptAt instanceof Timestamp &&
+                    $nextAttemptAt->get() > new DateTimeImmutable()
+                ) {
+                    return [
+                        'ready' => false,
+                        'status' => 'deferred',
+                    ];
+                }
+
+                if ($attempts >= self::MAX_PREPARATION_ATTEMPTS) {
+                    $transaction->update(
+                        $document,
+                        [
+                            [
+                                'path' => 'status',
+                                'value' => 'failed',
+                            ],
+                            [
+                                'path' => 'lastErrorCode',
+                                'value' => 'preparation_attempts_exhausted',
+                            ],
+                            [
+                                'path' => 'updatedAt',
+                                'value' => new Timestamp(
+                                    new DateTimeImmutable()
+                                ),
+                            ],
+                            [
+                                'path' => 'nextAttemptAt',
+                                'value' => null,
+                            ],
+                        ]
+                    );
+
+                    return [
+                        'ready' => false,
+                        'status' => 'failed',
+                    ];
+                }
+
                 $orderDocument = $this->firestore
                     ->collection('orders')
                     ->document($orderId);
@@ -196,9 +271,7 @@ class PurchaseEmailProcessorService
                 if (
                     !is_array($ticketIds) ||
                     count($ticketIds) !== $ticketCount ||
-                    $ticketIds === [] ||
-                    count(array_unique($ticketIds)) !==
-                        count($ticketIds)
+                    $ticketIds === []
                 ) {
                     throw new RuntimeException(
                         'El pedido no tiene los boletos esperados.'
@@ -213,25 +286,36 @@ class PurchaseEmailProcessorService
                     }
                 }
 
+                if (
+                    count(array_unique($ticketIds)) !== count($ticketIds)
+                ) {
+                    throw new RuntimeException(
+                        'El pedido contiene boletos duplicados.'
+                    );
+                }
+
                 $buyer = $order['buyer'] ?? null;
 
                 if (
                     !is_array($buyer) ||
                     ($buyer['id'] ?? null) !== $userId ||
-                    ($buyer['email'] ?? null) !==
-                        $recipientEmail
+                    ($buyer['email'] ?? null) !== $recipientEmail
                 ) {
                     throw new RuntimeException(
                         'El destinatario no coincide con el pedido.'
                     );
                 }
 
-                $now = new Timestamp(
-                    new DateTimeImmutable()
-                );
+                if (
+                    ($order['buyerMode'] ?? null) === 'anonymous'
+                ) {
+                    throw new RuntimeException(
+                        'Una compra anonima no admite correo.'
+                    );
+                }
 
-                // Solo el proceso que confirme esta
-                // transaccion podra enviar el correo.
+                $now = new Timestamp(new DateTimeImmutable());
+
                 $transaction->update(
                     $document,
                     [
@@ -255,12 +339,17 @@ class PurchaseEmailProcessorService
                             'path' => 'claimId',
                             'value' => $claimId,
                         ],
+                        [
+                            'path' => 'nextAttemptAt',
+                            'value' => null,
+                        ],
                     ]
                 );
 
                 return [
                     'ready' => true,
                     'status' => 'processing',
+                    'attempts' => $attempts + 1,
                     'recipientEmail' => $recipientEmail,
                     'recipientName' => $recipientName,
                     'orderId' => $orderId,
@@ -273,7 +362,6 @@ class PurchaseEmailProcessorService
             }
         );
 
-        // Otro proceso ya reservo o termino el correo.
         if ($claim['ready'] !== true) {
             return [
                 'emailId' => $emailId,
@@ -282,9 +370,7 @@ class PurchaseEmailProcessorService
             ];
         }
 
-        // El correo se envia fuera de la transaccion.
-        // Esta operacion NO debe reintentarse
-        // automaticamente porque podria duplicarse.
+        // Preparar el PDF antes de contactar al proveedor.
         try {
             $pdf = null;
 
@@ -297,18 +383,63 @@ class PurchaseEmailProcessorService
                 );
             }
 
-            Mail::to($claim['recipientEmail'])->send(
-                new PurchaseConfirmationMail(
-                    $claim['recipientName'],
-                    $claim['orderId'],
-                    $claim['ticketCount'],
-                    $pdf,
-                    $claim['guestPurchase']
-                )
+            $mail = new PurchaseConfirmationMail(
+                $claim['recipientName'],
+                $claim['orderId'],
+                $claim['ticketCount'],
+                $pdf,
+                $claim['guestPurchase']
             );
+
         } catch (Throwable $exception) {
-            // El proveedor pudo aceptar el mensaje
-            // antes de devolver el error.
+            // Es seguro reintentar porque aun no se envio el correo.
+            $exhausted = $claim['attempts']
+                >= self::MAX_PREPARATION_ATTEMPTS;
+
+            $status = $exhausted ? 'failed' : 'pending';
+
+            $nextAttemptAt = $exhausted
+                ? null
+                : new Timestamp(
+                    (new DateTimeImmutable())->modify(
+                        '+' . ($claim['attempts'] * 5) . ' minutes'
+                    )
+                );
+
+            $this->finish(
+                $document,
+                $claimId,
+                $status,
+                'mail_preparation_exception',
+                $nextAttemptAt
+            );
+
+            return [
+                'emailId' => $emailId,
+                'status' => $status,
+                'message' => $exhausted
+                    ? 'Se agotaron los intentos de preparacion.'
+                    : 'El correo se reintentara posteriormente.',
+            ];
+        }
+
+        // Enviar fuera de la transaccion de Firebase.
+        try {
+            $sent = Mail::to(
+                $claim['recipientEmail']
+            )->send($mail);
+
+            if (
+                $sent === null &&
+                !app()->environment('testing')
+            ) {
+                throw new RuntimeException(
+                    'El transporte no confirmo la aceptacion.'
+                );
+            }
+
+        } catch (Throwable $exception) {
+            // No reenviar automaticamente un correo incierto.
             $this->finish(
                 $document,
                 $claimId,
@@ -323,8 +454,7 @@ class PurchaseEmailProcessorService
             ];
         }
 
-        // Accepted significa aceptado para envio,
-        // no necesariamente entregado al comprador.
+        // El transporte acepto el mensaje.
         $this->finish(
             $document,
             $claimId,
@@ -340,8 +470,7 @@ class PurchaseEmailProcessorService
     }
 
     /**
-     * Reintentar solamente transacciones canceladas
-     * por conflictos temporales de Firestore.
+     * Reintentar conflictos temporales de Firestore.
      */
     private function runTransactionWithRetry(
         callable $callback
@@ -357,22 +486,19 @@ class PurchaseEmailProcessorService
                 );
             } catch (AbortedException $exception) {
                 if (
-                    $attempt ===
-                    self::MAX_TRANSACTION_ATTEMPTS
+                    $attempt === self::MAX_TRANSACTION_ATTEMPTS
                 ) {
                     throw $exception;
                 }
 
-                // Espera progresiva para evitar que
-                // los procesos vuelvan a chocar.
                 $delay = min(
                     150000 * (2 ** ($attempt - 1)),
                     2000000
                 );
 
-                $jitter = random_int(0, 100000);
-
-                usleep($delay + $jitter);
+                usleep(
+                    $delay + random_int(0, 100000)
+                );
             }
         }
 
@@ -382,27 +508,24 @@ class PurchaseEmailProcessorService
     }
 
     /**
-     * Guardar el resultado sin permitir que otro
-     * proceso modifique un intento diferente.
+     * Guardar el resultado del intento autorizado.
      */
     private function finish(
         DocumentReference $document,
         string $claimId,
         string $status,
-        ?string $errorCode
+        ?string $errorCode,
+        ?Timestamp $nextAttemptAt = null
     ): void {
-        // Tambien se reintenta esta transaccion,
-        // pero nunca se vuelve a enviar el mensaje.
         $this->runTransactionWithRetry(
             function (Transaction $transaction) use (
                 $document,
                 $claimId,
                 $status,
-                $errorCode
+                $errorCode,
+                $nextAttemptAt
             ): void {
-                $snapshot = $transaction->snapshot(
-                    $document
-                );
+                $snapshot = $transaction->snapshot($document);
 
                 if (!$snapshot->exists()) {
                     throw new RuntimeException(
@@ -438,6 +561,10 @@ class PurchaseEmailProcessorService
                     [
                         'path' => 'lastErrorCode',
                         'value' => $errorCode,
+                    ],
+                    [
+                        'path' => 'nextAttemptAt',
+                        'value' => $nextAttemptAt,
                     ],
                 ];
 

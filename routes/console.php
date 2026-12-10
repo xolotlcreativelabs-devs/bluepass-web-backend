@@ -13,3 +13,21 @@ Artisan::command('inspire', function () {
 Schedule::command('reservations:expire')
     ->everyMinute()
     ->withoutOverlapping();
+
+// Procesar los correos de confirmacion pendientes.
+Schedule::command(
+    'bluepass:emails-process --limit=10 --execute'
+)
+    ->everyMinute()
+    ->withoutOverlapping(10)
+    ->when(
+        fn (): bool =>
+            config(
+                'bluepass.purchase_emails_enabled',
+                false
+            ) === true &&
+            config(
+                'bluepass.purchase_email_automation_enabled',
+                false
+            ) === true
+    );
