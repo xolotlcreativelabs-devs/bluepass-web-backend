@@ -11,28 +11,39 @@ class PurchaseConfirmationMail extends Mailable
     use Queueable;
     use SerializesModels;
 
-    /**
-     * Preparar los datos del correo.
-     */
     public function __construct(
         public string $buyerName,
         public string $orderId,
-        public int $ticketCount
+        public int $ticketCount,
+        private ?string $ticketPdf = null,
+        public bool $guestPurchase = false
     ) {
     }
 
     /**
-     * Construir el mensaje de confirmacion.
+     * Construir el correo de confirmacion de compra.
      */
     public function build(): self
     {
-        return $this
-            ->subject('BluePass - Confirmacion de compra')
+        $message = $this
+            ->subject('BluePass - Confirmación de compra')
             ->view('emails.purchase-confirmation')
             ->with([
                 'buyerName' => $this->buyerName,
                 'orderId' => $this->orderId,
                 'ticketCount' => $this->ticketCount,
+                'hasTicketPdf' => $this->ticketPdf !== null,
+                'guestPurchase' => $this->guestPurchase,
             ]);
+
+        if ($this->ticketPdf !== null) {
+            $message->attachData(
+                $this->ticketPdf,
+                'BluePass-' . $this->orderId . '.pdf',
+                ['mime' => 'application/pdf']
+            );
+        }
+
+        return $message;
     }
 }

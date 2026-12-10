@@ -43,20 +43,33 @@ class PresentialOrderService
             return $this->failure(422, 'Identificadores invalidos.');
         }
 
-        if (
-            array_diff(
-                array_keys($input),
-                ['buyerId', 'items']
-            ) !== []
-        ) {
-            return $this->failure(422, 'Campos no autorizados.');
+        $buyerService = new PresentialBuyerService();
+
+        try {
+            $buyerInput = $buyerService->normalize($input);
+        } catch (InvalidArgumentException $exception) {
+            return $this->failure(422, $exception->getMessage());
         }
 
-        $buyerId = $input['buyerId'] ?? null;
+        $buyerMode = $buyerInput['mode'];
+
+        // Las nuevas modalidades permanecen en pruebas
+        // hasta completar los mecanismos de entrega.
+        if (
+            $buyerMode !== PresentialBuyerService::REGISTERED &&
+            !PresentialSalesEnvironment::guestSalesEnabled()
+        ) {
+            return $this->failure(
+                503,
+                'La modalidad de comprador aun no esta habilitada.'
+            );
+        }
+
+        $buyerId = $buyerInput['id'];
+        $buyerFingerprint = $buyerService->fingerprint($buyerInput);
         $rawItems = $input['items'] ?? null;
 
         if (
-            !$this->validId($buyerId) ||
             !is_array($rawItems) ||
             !array_is_list($rawItems) ||
             count($rawItems) < 1 ||
@@ -109,9 +122,13 @@ class PresentialOrderService
             ->collection('users')
             ->document($sellerId);
 
-        $buyerDocument = $firestore
-            ->collection('users')
-            ->document($buyerId);
+        if ($buyerMode !== PresentialBuyerService::REGISTERED) {
+            $buyerId = $buyerService->internalId($orderId);
+        }
+
+        $buyerDocument = $buyerMode === PresentialBuyerService::REGISTERED
+            ? $firestore->collection('users')->document($buyerId)
+            : null;
 
         $eventDocument = $firestore
             ->collection('events')
@@ -140,6 +157,10 @@ class PresentialOrderService
                 $auditDocument,
                 $sellerId,
                 $buyerId,
+                $buyerMode,
+                $buyerInput,
+                $buyerFingerprint,
+                $buyerService,
                 $eventId,
                 $orderId,
                 $reservationId,
@@ -148,7 +169,9 @@ class PresentialOrderService
                 $quantity
             ): array {
                 $sellerSnapshot = $transaction->snapshot($sellerDocument);
-                $buyerSnapshot = $transaction->snapshot($buyerDocument);
+                $buyerSnapshot = $buyerDocument !== null
+                    ? $transaction->snapshot($buyerDocument)
+                    : null;
                 $eventSnapshot = $transaction->snapshot($eventDocument);
                 $orderSnapshot = $transaction->snapshot($orderDocument);
                 $reservationSnapshot = $transaction->snapshot(
@@ -197,12 +220,19 @@ class PresentialOrderService
                     );
                 }
 
-                $buyer = $buyerSnapshot->exists()
-                    ? $buyerSnapshot->data()
-                    : null;
+                if ($buyerMode === PresentialBuyerService::REGISTERED) {
+                    $buyer = $buyerSnapshot !== null && $buyerSnapshot->exists()
+                        ? $buyerSnapshot->data()
+                        : null;
 
-                if (!$this->activeProfile($buyer, $buyerId, 'customer')) {
-                    return $this->failure(409, 'Comprador no disponible.');
+                    if (!$this->activeProfile($buyer, $buyerId, 'customer')) {
+                        return $this->failure(409, 'Comprador no disponible.');
+                    }
+                } else {
+                    $buyer = $buyerService->unassignedBuyer(
+                        $buyerInput,
+                        $orderId
+                    );
                 }
 
                 $now = new DateTimeImmutable();
@@ -216,6 +246,18 @@ class PresentialOrderService
                         ($order['sellerId'] ?? null) !== $sellerId ||
                         ($order['eventId'] ?? null) !== $eventId ||
                         ($order['userId'] ?? null) !== $buyerId ||
+                        ($order['buyerMode'] ?? 'registered') !== $buyerMode ||
+                        (
+                            array_key_exists('buyerFingerprint', $order) &&
+                            ($order['buyerFingerprint'] ?? null) !== $buyerFingerprint
+                        ) ||
+                        (
+                            $buyerMode !== PresentialBuyerService::REGISTERED &&
+                            (
+                                ($order['buyerFingerprint'] ?? null) !== $buyerFingerprint ||
+                                !$buyerService->validUnassignedOrder($order, $orderId)
+                            )
+                        ) ||
                         ($order['channel'] ?? null) !== 'presencial' ||
                         ($order['idempotencyKey'] ?? null) !== $idempotencyKey ||
                         ($order['reservationId'] ?? null) !== $reservationId
@@ -470,6 +512,17 @@ class PresentialOrderService
                     'updatedAt' => $timestamp,
                     'expiresAt' => $expiration,
                 ];
+
+                if ($buyerMode !== PresentialBuyerService::REGISTERED) {
+                    $order['buyerMode'] = $buyerMode;
+                    $order['buyerFingerprint'] = $buyerFingerprint;
+                    $order['claimedAt'] = null;
+                    $reservation['buyerMode'] = $buyerMode;
+
+                    if ($buyerMode === PresentialBuyerService::GUEST) {
+                        $order['guestEmailNormalized'] = $buyer['email'];
+                    }
+                }
 
                 // Guardar pedido, reserva, inventario y auditoria juntos.
                 $transaction->create($orderDocument, $order);

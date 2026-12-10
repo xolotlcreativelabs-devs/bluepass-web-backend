@@ -72,6 +72,14 @@ class FirebaseAuth
                 ], 403);
             }
 
+            // Los identificadores internos de ventas
+            // no representan cuentas autenticables.
+            if (\App\Services\PresentialBuyerService::isInternalId($uid)) {
+                return response()->json([
+                    'message' => 'Identidad no autorizada.',
+                ], 403);
+            }
+
             // Consultar el perfil del usuario autenticado.
             $snapshot = $this->firestore
                 ->collection('users')
@@ -136,6 +144,13 @@ class FirebaseAuth
             $request->attributes->set('firebase_role', $role);
             $request->attributes->set('firebase_profile', $profile);
 
+            // Obtener el correo desde Firebase Authentication,
+            // nunca desde los datos enviados por el cliente.
+            $request->attributes->set(
+                'firebase_verified_email',
+                $firebaseUser->email
+            );
+
         } catch (Throwable $e) {
             Log::error('Error al verificar permisos BluePass', [
                 'exception' => get_class($e),
@@ -144,6 +159,45 @@ class FirebaseAuth
             return response()->json([
                 'message' => 'No fue posible verificar los permisos.',
             ], 500);
+        }
+
+        // Asociar compras anteriores antes de consultar
+        // los boletos o el historial del comprador.
+        if (
+            $role === 'customer' &&
+            $request->isMethod('GET') &&
+            $request->is('api/tickets', 'api/orders') &&
+            is_string($firebaseUser->email)
+        ) {
+            try {
+                app(
+                    \App\Services\PresentialPurchaseClaimService::class
+                )->claimForVerifiedEmail(
+                    $uid,
+                    $firebaseUser->email
+                );
+            } catch (Throwable $exception) {
+                Log::error(
+                    'Error al vincular compras presenciales',
+                    ['exception' => get_class($exception)]
+                );
+
+                return response()->json([
+                    'message' => 'No fue posible sincronizar tus compras. Intenta nuevamente.',
+                ], 503)->header(
+                    'Cache-Control',
+                    'private, no-store'
+                );
+            }
+
+            $response = $next($request);
+
+            $response->headers->set(
+                'Cache-Control',
+                'private, no-store'
+            );
+
+            return $response;
         }
 
         // Continuar sin capturar errores de otros controladores.

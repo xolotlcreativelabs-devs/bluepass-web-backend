@@ -158,6 +158,125 @@ class PresentialSalesEnvironmentTest extends TestCase
         PresentialSalesEnvironment::ensureEnabled();
     }
 
+    public function test_guest_sales_are_enabled_in_emulator(): void
+    {
+        $this->setEmulator(
+            '127.0.0.1:8080',
+            'demo-bluepass-hu04'
+        );
+
+        config([
+            'bluepass.presential_guest_sales_enabled' => false,
+        ]);
+
+        $this->assertTrue(
+            PresentialSalesEnvironment::guestSalesEnabled()
+        );
+    }
+
+    public function test_guest_sales_require_explicit_enablement(): void
+    {
+        $this->setEmulator(null, null);
+
+        $this->app->instance('env', 'local');
+
+        config([
+            'bluepass.presential_sales_enabled' => true,
+            'bluepass.presential_guest_sales_enabled' => false,
+        ]);
+
+        $this->assertTrue(
+            PresentialSalesEnvironment::isEnabled()
+        );
+
+        $this->assertFalse(
+            PresentialSalesEnvironment::guestSalesEnabled()
+        );
+
+        config([
+            'bluepass.presential_guest_sales_enabled' => true,
+        ]);
+
+        $this->assertTrue(
+            PresentialSalesEnvironment::guestSalesEnabled()
+        );
+
+        config([
+            'bluepass.presential_sales_enabled' => false,
+        ]);
+
+        $this->assertFalse(
+            PresentialSalesEnvironment::guestSalesEnabled()
+        );
+    }
+
+    public function test_testing_blocks_real_guest_sales(): void
+    {
+        $this->setEmulator(null, null);
+
+        config([
+            'bluepass.presential_sales_enabled' => true,
+            'bluepass.presential_guest_sales_enabled' => true,
+        ]);
+
+        $this->assertFalse(
+            PresentialSalesEnvironment::guestSalesEnabled()
+        );
+    }
+
+    public function test_recovery_remains_enabled_without_sales(): void
+    {
+        $this->setEmulator(null, null);
+
+        $this->app->instance('env', 'local');
+
+        config([
+            'bluepass.presential_sales_enabled' => false,
+            'bluepass.presential_guest_sales_enabled' => false,
+            'bluepass.presential_purchase_recovery_enabled' => true,
+        ]);
+
+        $this->assertFalse(
+            PresentialSalesEnvironment::isEnabled()
+        );
+
+        $this->assertFalse(
+            PresentialSalesEnvironment::guestSalesEnabled()
+        );
+
+        $this->assertTrue(
+            PresentialSalesEnvironment::purchaseRecoveryEnabled()
+        );
+    }
+
+    public function test_testing_blocks_real_purchase_recovery(): void
+    {
+        $this->setEmulator(null, null);
+
+        config([
+            'bluepass.presential_purchase_recovery_enabled' => true,
+        ]);
+
+        $this->assertFalse(
+            PresentialSalesEnvironment::purchaseRecoveryEnabled()
+        );
+    }
+
+    public function test_recovery_is_disabled_by_default(): void
+    {
+        $this->setEmulator(null, null);
+
+        $this->app->instance('env', 'local');
+
+        config([
+            'bluepass.presential_purchase_recovery_enabled' => false,
+        ]);
+
+        $this->assertFalse(
+            PresentialSalesEnvironment::purchaseRecoveryEnabled()
+        );
+    }
+
     protected function tearDown(): void
     {
         foreach (

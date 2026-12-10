@@ -239,7 +239,8 @@ class PresentialPaymentIntegrationTest extends TestCase
     }
 
     private function createOrder(
-        string $key = 'presential-payment-key'
+        string $key = 'presential-payment-key',
+        ?array $buyerInput = null
     ): array {
         $orderId = hash(
             'sha256',
@@ -263,6 +264,7 @@ class PresentialPaymentIntegrationTest extends TestCase
             'presential-created:',
             'presential-issued:',
             'presential-payment:',
+            'presential-claimed:',
         ] as $action) {
             $this->documents[] = $this->firestore
                 ->collection('audit_logs')
@@ -310,7 +312,7 @@ class PresentialPaymentIntegrationTest extends TestCase
                 $this->eventId,
                 $key,
                 [
-                    'buyerId' => $this->buyerId,
+                    ...($buyerInput ?? ['buyerId' => $this->buyerId]),
                     'items' => [
                         [
                             'ticketTypeId' => 'general',
@@ -416,6 +418,1248 @@ class PresentialPaymentIntegrationTest extends TestCase
                 ->documents()
                 ->size()
         );
+    }
+
+    public function test_guest_can_buy_without_account(): void
+    {
+        $result = $this->createOrder(
+            'guest-purchase-key',
+            [
+                'buyerMode' => 'guest',
+                'buyerName' => 'Comprador invitado',
+                'buyerEmail' => 'INVITADO@example.com',
+            ]
+        );
+
+        $this->assertSame(201, $result['code']);
+
+        $order = $result['order'];
+        $saved = $this->orderRef($order['id'])
+            ->snapshot()->data();
+
+        $this->assertSame('guest', $saved['buyerMode']);
+
+        $this->assertSame(
+            'invitado@example.com',
+            $saved['guestEmailNormalized']
+        );
+
+        $this->assertFalse(
+            $this->firestore->collection('users')
+                ->document($saved['userId'])
+                ->snapshot()->exists()
+        );
+
+        $this->authenticate($this->sellerId);
+
+        $response = $this->postJson(
+            $this->confirmUrl($order['id']),
+            $this->cash()
+        )->assertOk()
+            ->assertJsonPath('status', 'paid')
+            ->assertJsonCount(3, 'ticketIds');
+
+        foreach ($response->json('ticketIds') as $ticketId) {
+            $ticket = $this->firestore
+                ->collection('tickets')
+                ->document($ticketId)
+                ->snapshot()->data();
+
+            $this->assertSame('valid', $ticket['status']);
+            $this->assertSame($saved['userId'], $ticket['userId']);
+            $this->assertNotEmpty($ticket['qrTokenEncrypted']);
+        }
+
+        $this->assertSame(2, $this->inventory()['sold']);
+        $this->assertSame(0, $this->inventory()['reserved']);
+
+        $this->assertSame(
+            0,
+            $this->firestore->collection('notifications')
+                ->where('orderId', '=', $order['id'])
+                ->documents()->size()
+        );
+    }
+
+    public function test_anonymous_can_buy_using_external_terminal(): void
+    {
+        $this->enableTerminal();
+
+        $result = $this->createOrder(
+            'anonymous-purchase-key',
+            ['buyerMode' => 'anonymous']
+        );
+
+        $this->assertSame(201, $result['code']);
+
+        $order = $result['order'];
+        $saved = $this->orderRef($order['id'])
+            ->snapshot()->data();
+
+        $this->assertSame('anonymous', $saved['buyerMode']);
+        $this->assertSame('', $saved['buyer']['email']);
+
+        $this->authenticate($this->sellerId);
+
+        $payment = $this->terminal('TERMINAL-ANON-001');
+
+        $first = $this->postJson(
+            $this->confirmUrl($order['id']),
+            $payment
+        )->assertOk()
+            ->assertJsonPath('alreadyIssued', false)
+            ->assertJsonCount(3, 'ticketIds');
+
+        $second = $this->postJson(
+            $this->confirmUrl($order['id']),
+            $payment
+        )->assertOk()
+            ->assertJsonPath('alreadyIssued', true);
+
+        $this->assertSame(
+            $first->json('ticketIds'),
+            $second->json('ticketIds')
+        );
+
+        $this->assertSame(2, $this->inventory()['sold']);
+        $this->assertSame(0, $this->inventory()['reserved']);
+        $this->assertSame(1, $this->inventory('vip')['sold']);
+    }
+
+    public function test_guest_email_cannot_change_on_repeated_order(): void
+    {
+        $first = $this->createOrder(
+            'guest-repeat-key',
+            [
+                'buyerMode' => 'guest',
+                'buyerEmail' => 'first@example.com',
+            ]
+        );
+
+        $this->assertSame(201, $first['code']);
+
+        $second = $this->createOrder(
+            'guest-repeat-key',
+            [
+                'buyerMode' => 'guest',
+                'buyerEmail' => 'FIRST@example.com',
+            ]
+        );
+
+        $this->assertSame(200, $second['code']);
+
+        $third = $this->createOrder(
+            'guest-repeat-key',
+            [
+                'buyerMode' => 'guest',
+                'buyerEmail' => 'other@example.com',
+            ]
+        );
+
+        $this->assertSame(409, $third['code']);
+        $this->assertSame(2, $this->inventory()['reserved']);
+    }
+
+    private function ticketsPdfUrl(string $orderId): string
+    {
+        return "/api/seller/events/{$this->eventId}" .
+            "/presential-orders/$orderId/tickets/pdf";
+    }
+
+    public function test_anonymous_tickets_can_be_downloaded(): void
+    {
+        $result = $this->createOrder(
+            'anonymous-pdf-key',
+            ['buyerMode' => 'anonymous']
+        );
+
+        $this->assertSame(201, $result['code']);
+
+        $order = $result['order'];
+
+        $this->authenticate($this->sellerId);
+
+        $this->postJson(
+            $this->confirmUrl($order['id']),
+            $this->cash()
+        )->assertOk();
+
+        $before = $this->orderRef($order['id'])
+            ->snapshot()->data();
+
+        $response = $this->get(
+            $this->ticketsPdfUrl($order['id'])
+        )->assertOk()
+            ->assertHeader(
+                'Content-Type',
+                'application/pdf'
+            );
+
+        $this->assertStringStartsWith(
+            '%PDF-',
+            $response->getContent()
+        );
+
+        $this->assertGreaterThan(
+            1000,
+            strlen($response->getContent())
+        );
+
+        if (getenv('BLUEPASS_EXPORT_TEST_PDF') === '1') {
+            $path = sys_get_temp_dir() .
+                DIRECTORY_SEPARATOR .
+                'BluePass_Boletos_Prueba.pdf';
+
+            $this->assertNotFalse(
+                file_put_contents(
+                    $path,
+                    $response->getContent()
+                )
+            );
+        }
+
+        $this->get(
+            $this->ticketsPdfUrl($order['id'])
+        )->assertOk();
+
+        $after = $this->orderRef($order['id'])
+            ->snapshot()->data();
+
+        $this->assertSame(
+            $before['issuedTicketIds'],
+            $after['issuedTicketIds']
+        );
+
+        $this->assertSame(2, $this->inventory()['sold']);
+        $this->assertSame(0, $this->inventory()['reserved']);
+        $this->assertSame(1, $this->inventory('vip')['sold']);
+    }
+
+    public function test_unpaid_order_cannot_be_printed(): void
+    {
+        $order = $this->pendingOrder();
+
+        $this->authenticate($this->sellerId);
+
+        $this->get(
+            $this->ticketsPdfUrl($order['id'])
+        )->assertStatus(409);
+    }
+
+    public function test_foreign_seller_cannot_download_pdf(): void
+    {
+        $order = $this->pendingOrder();
+
+        $this->authenticate($this->sellerId);
+
+        $this->postJson(
+            $this->confirmUrl($order['id']),
+            $this->cash()
+        )->assertOk();
+
+        $this->authenticate($this->otherSellerId);
+
+        $this->get(
+            $this->ticketsPdfUrl($order['id'])
+        )->assertStatus(404);
+    }
+
+    public function test_customer_cannot_use_seller_pdf_endpoint(): void
+    {
+        $order = $this->pendingOrder();
+
+        $this->authenticate($this->buyerId);
+
+        $this->get(
+            $this->ticketsPdfUrl($order['id'])
+        )->assertStatus(403);
+    }
+
+    public function test_pdf_requires_authentication(): void
+    {
+        $order = $this->pendingOrder();
+
+        $this->get(
+            $this->ticketsPdfUrl($order['id'])
+        )->assertStatus(401);
+    }
+
+    public function test_guest_purchase_is_automatically_claimed(): void
+    {
+        $result = $this->createOrder(
+            'guest-auto-claim-key',
+            [
+                'buyerMode' => 'guest',
+                'buyerName' => 'Invitado',
+                'buyerEmail' => strtoupper(
+                    $this->buyerId . '@example.com'
+                ),
+            ]
+        );
+
+        $this->assertSame(201, $result['code']);
+
+        $order = $result['order'];
+
+        $this->authenticate($this->sellerId);
+
+        $response = $this->postJson(
+            $this->confirmUrl($order['id']),
+            $this->cash()
+        )->assertOk();
+
+        $ticketIds = $response->json('ticketIds');
+
+        $original = [];
+
+        foreach ($ticketIds as $ticketId) {
+            $original[$ticketId] = $this->firestore
+                ->collection('tickets')
+                ->document($ticketId)
+                ->snapshot()->data();
+        }
+
+        // Simular un boleto que ya fue utilizado.
+        $this->firestore->collection('tickets')
+            ->document($ticketIds[0])
+            ->update([
+                [
+                    'path' => 'status',
+                    'value' => 'used',
+                ],
+                [
+                    'path' => 'usedAt',
+                    'value' => new Timestamp(
+                        new DateTimeImmutable()
+                    ),
+                ],
+            ]);
+
+        $this->authenticate($this->buyerId);
+
+        $this->getJson('/api/tickets')
+            ->assertOk()
+            ->assertJsonCount(3, 'tickets');
+
+        $this->getJson('/api/orders')
+            ->assertOk()
+            ->assertJsonCount(1, 'orders');
+
+        $saved = $this->orderRef($order['id'])
+            ->snapshot()->data();
+
+        $this->assertSame(
+            $this->buyerId,
+            $saved['userId']
+        );
+
+        $this->assertSame(
+            $this->buyerId,
+            $saved['buyer']['id']
+        );
+
+        $this->assertSame(
+            'verified_email',
+            $saved['claimMethod']
+        );
+
+        $this->assertNull($saved['guestClaimEmail']);
+
+        $this->assertInstanceOf(
+            Timestamp::class,
+            $saved['claimedAt']
+        );
+
+        foreach ($ticketIds as $index => $ticketId) {
+            $ticket = $this->firestore
+                ->collection('tickets')
+                ->document($ticketId)
+                ->snapshot()->data();
+
+            $this->assertSame(
+                $this->buyerId,
+                $ticket['userId']
+            );
+
+            $this->assertSame(
+                $original[$ticketId]['qrTokenHash'],
+                $ticket['qrTokenHash']
+            );
+
+            $this->assertSame(
+                $original[$ticketId]['qrTokenEncrypted'],
+                $ticket['qrTokenEncrypted']
+            );
+
+            $this->assertSame(
+                $index === 0 ? 'used' : 'valid',
+                $ticket['status']
+            );
+        }
+
+        $this->getJson('/api/tickets')
+            ->assertOk()
+            ->assertJsonCount(3, 'tickets');
+
+        $this->assertSame(2, $this->inventory()['sold']);
+        $this->assertSame(0, $this->inventory()['reserved']);
+        $this->assertSame(1, $this->inventory('vip')['sold']);
+
+        $this->assertSame(
+            1,
+            $this->firestore
+                ->collection('notifications')
+                ->where('orderId', '=', $order['id'])
+                ->documents()->size()
+        );
+    }
+
+    public function test_guest_purchase_cannot_be_claimed_by_other_email(): void
+    {
+        $result = $this->createOrder(
+            'guest-other-email-key',
+            [
+                'buyerMode' => 'guest',
+                'buyerEmail' => 'different@example.com',
+            ]
+        );
+
+        $this->assertSame(201, $result['code']);
+
+        $order = $result['order'];
+
+        $this->authenticate($this->sellerId);
+
+        $this->postJson(
+            $this->confirmUrl($order['id']),
+            $this->cash()
+        )->assertOk();
+
+        $before = $this->orderRef($order['id'])
+            ->snapshot()->data();
+
+        $this->authenticate($this->buyerId);
+
+        $this->getJson('/api/tickets')
+            ->assertOk()
+            ->assertJsonCount(0, 'tickets');
+
+        $this->getJson('/api/orders')
+            ->assertOk()
+            ->assertJsonCount(0, 'orders');
+
+        $after = $this->orderRef($order['id'])
+            ->snapshot()->data();
+
+        $this->assertSame(
+            $before['userId'],
+            $after['userId']
+        );
+
+        $this->assertNull($after['claimedAt']);
+    }
+
+    public function test_unpaid_guest_order_cannot_be_claimed(): void
+    {
+        $result = $this->createOrder(
+            'guest-unpaid-claim-key',
+            [
+                'buyerMode' => 'guest',
+                'buyerEmail' =>
+                    $this->buyerId . '@example.com',
+            ]
+        );
+
+        $this->assertSame(201, $result['code']);
+
+        $this->authenticate($this->buyerId);
+
+        $this->getJson('/api/orders')
+            ->assertOk()
+            ->assertJsonCount(0, 'orders');
+
+        $this->getJson('/api/tickets')
+            ->assertOk()
+            ->assertJsonCount(0, 'tickets');
+
+        $saved = $this->orderRef(
+            $result['order']['id']
+        )->snapshot()->data();
+
+        $this->assertSame('pending', $saved['status']);
+        $this->assertNull($saved['claimedAt']);
+    }
+
+    public function test_guest_receives_pdf_attachment(): void
+    {
+        \Illuminate\Support\Facades\Mail::fake();
+
+        config([
+            'bluepass.purchase_emails_enabled' => true,
+            'mail.default' => 'array',
+        ]);
+
+        $result = $this->createOrder(
+            'guest-email-pdf-key',
+            [
+                'buyerMode' => 'guest',
+                'buyerName' => 'Invitado',
+                'buyerEmail' => 'invitado@example.com',
+            ]
+        );
+
+        $this->assertSame(201, $result['code']);
+
+        $order = $result['order'];
+
+        $this->authenticate($this->sellerId);
+
+        $this->postJson(
+            $this->confirmUrl($order['id']),
+            $this->cash()
+        )->assertOk();
+
+        $emailId = hash(
+            'sha256',
+            'purchase_confirmation:' . $order['id']
+        );
+
+        $outbox = $this->firestore
+            ->collection('purchaseEmailOutbox')
+            ->document($emailId);
+
+        $this->assertTrue(
+            $outbox->snapshot()->exists()
+        );
+
+        $this->assertSame(
+            'pending',
+            $outbox->snapshot()->data()['status']
+        );
+
+        $processor = new
+            \App\Services\PurchaseEmailProcessorService(
+                $this->firestore
+            );
+
+        $first = $processor->process($emailId);
+
+        $this->assertSame(
+            'accepted',
+            $first['status']
+        );
+
+        \Illuminate\Support\Facades\Mail::assertSent(
+            \App\Mail\PurchaseConfirmationMail::class,
+            function ($mail) use ($order): bool {
+                $mail->build();
+
+                $this->assertTrue($mail->guestPurchase);
+
+                $this->assertCount(
+                    1,
+                    $mail->rawAttachments
+                );
+
+                $attachment = $mail->rawAttachments[0];
+
+                $this->assertStringStartsWith(
+                    '%PDF-',
+                    $attachment['data']
+                );
+
+                $this->assertSame(
+                    'BluePass-' . $order['id'] . '.pdf',
+                    $attachment['name']
+                );
+
+                return $mail->hasTo('invitado@example.com');
+            }
+        );
+
+        $second = $processor->process($emailId);
+
+        $this->assertSame(
+            'accepted',
+            $second['status']
+        );
+
+        $this->assertTrue(
+            $second['alreadyProcessed']
+        );
+
+        \Illuminate\Support\Facades\Mail::assertSent(
+            \App\Mail\PurchaseConfirmationMail::class,
+            1
+        );
+    }
+
+    public function test_anonymous_purchase_has_no_email(): void
+    {
+        config([
+            'bluepass.purchase_emails_enabled' => true,
+            'mail.default' => 'array',
+        ]);
+
+        $result = $this->createOrder(
+            'anonymous-no-email-key',
+            ['buyerMode' => 'anonymous']
+        );
+
+        $this->assertSame(201, $result['code']);
+
+        $order = $result['order'];
+
+        $this->authenticate($this->sellerId);
+
+        $this->postJson(
+            $this->confirmUrl($order['id']),
+            $this->cash()
+        )->assertOk();
+
+        $emailId = hash(
+            'sha256',
+            'purchase_confirmation:' . $order['id']
+        );
+
+        $this->assertFalse(
+            $this->firestore
+                ->collection('purchaseEmailOutbox')
+                ->document($emailId)
+                ->snapshot()->exists()
+        );
+    }
+
+    public function test_guest_email_survives_account_claim(): void
+    {
+        \Illuminate\Support\Facades\Mail::fake();
+
+        config([
+            'bluepass.purchase_emails_enabled' => true,
+            'mail.default' => 'array',
+        ]);
+
+        $result = $this->createOrder(
+            'guest-claimed-email-key',
+            [
+                'buyerMode' => 'guest',
+                'buyerEmail' =>
+                    $this->buyerId . '@example.com',
+            ]
+        );
+
+        $this->assertSame(201, $result['code']);
+
+        $order = $result['order'];
+
+        $this->authenticate($this->sellerId);
+
+        $this->postJson(
+            $this->confirmUrl($order['id']),
+            $this->cash()
+        )->assertOk();
+
+        $this->authenticate($this->buyerId);
+
+        $this->getJson('/api/tickets')
+            ->assertOk()
+            ->assertJsonCount(3, 'tickets');
+
+        $emailId = hash(
+            'sha256',
+            'purchase_confirmation:' . $order['id']
+        );
+
+        $outbox = $this->firestore
+            ->collection('purchaseEmailOutbox')
+            ->document($emailId)
+            ->snapshot()->data();
+
+        $this->assertSame(
+            $this->buyerId,
+            $outbox['userId']
+        );
+
+        $processor = new
+            \App\Services\PurchaseEmailProcessorService(
+                $this->firestore
+            );
+
+        $response = $processor->process($emailId);
+
+        $this->assertSame(
+            'accepted',
+            $response['status']
+        );
+
+        \Illuminate\Support\Facades\Mail::assertSent(
+            \App\Mail\PurchaseConfirmationMail::class,
+            1
+        );
+    }
+
+    public function test_anonymous_purchase_can_be_claimed(): void
+    {
+        $result = $this->createOrder(
+            'anonymous-claim-key',
+            ['buyerMode' => 'anonymous']
+        );
+
+        $this->assertSame(201, $result['code']);
+
+        $order = $result['order'];
+
+        $this->authenticate($this->sellerId);
+
+        $response = $this->postJson(
+            $this->confirmUrl($order['id']),
+            $this->cash()
+        )->assertOk();
+
+        $saved = $this->orderRef($order['id'])
+            ->snapshot()->data();
+
+        $codeService = new
+            \App\Services\PresentialClaimCodeService();
+
+        $code = $codeService->printable($saved);
+
+        $this->assertNotEmpty($code);
+
+        $this->assertTrue(
+            $codeService->verify(
+                $code,
+                $saved['claimCodeHash']
+            )
+        );
+
+        $ticketIds = $response->json('ticketIds');
+
+        $this->authenticate($this->buyerId);
+
+        $this->postJson(
+            '/api/presential-purchases/claim',
+            [
+                'orderId' => $order['id'],
+                'claimCode' => $code,
+            ]
+        )->assertOk()
+            ->assertJsonPath('claimedTickets', 3);
+
+        $after = $this->orderRef($order['id'])
+            ->snapshot()->data();
+
+        $this->assertSame(
+            $this->buyerId,
+            $after['userId']
+        );
+
+        $this->assertSame(
+            'private_code',
+            $after['claimMethod']
+        );
+
+        $this->assertNull($after['claimCodeHash']);
+        $this->assertNull($after['claimCodeEncrypted']);
+
+        $this->assertSame(
+            $ticketIds,
+            $after['issuedTicketIds']
+        );
+
+        $this->getJson('/api/tickets')
+            ->assertOk()
+            ->assertJsonCount(3, 'tickets');
+
+        $this->getJson('/api/orders')
+            ->assertOk()
+            ->assertJsonCount(1, 'orders');
+
+        $this->postJson(
+            '/api/presential-purchases/claim',
+            [
+                'orderId' => $order['id'],
+                'claimCode' => $code,
+            ]
+        )->assertStatus(404);
+
+        $this->assertSame(2, $this->inventory()['sold']);
+        $this->assertSame(0, $this->inventory()['reserved']);
+        $this->assertSame(1, $this->inventory('vip')['sold']);
+    }
+
+    public function test_anonymous_claim_rejects_wrong_code(): void
+    {
+        $result = $this->createOrder(
+            'anonymous-wrong-code-key',
+            ['buyerMode' => 'anonymous']
+        );
+
+        $this->assertSame(201, $result['code']);
+
+        $order = $result['order'];
+
+        $this->authenticate($this->sellerId);
+
+        $this->postJson(
+            $this->confirmUrl($order['id']),
+            $this->cash()
+        )->assertOk();
+
+        $before = $this->orderRef($order['id'])
+            ->snapshot()->data();
+
+        $this->authenticate($this->buyerId);
+
+        $this->postJson(
+            '/api/presential-purchases/claim',
+            [
+                'orderId' => $order['id'],
+                'claimCode' => str_repeat('0', 32),
+            ]
+        )->assertStatus(404);
+
+        $after = $this->orderRef($order['id'])
+            ->snapshot()->data();
+
+        $this->assertSame(
+            $before['userId'],
+            $after['userId']
+        );
+
+        $this->assertNull($after['claimedAt']);
+
+        $this->assertSame(
+            $before['claimCodeHash'],
+            $after['claimCodeHash']
+        );
+    }
+
+    public function test_guest_payment_replay_after_claim(): void
+    {
+        $input = [
+            'buyerMode' => 'guest',
+            'buyerEmail' => $this->buyerId . '@example.com',
+        ];
+
+        $result = $this->createOrder(
+            'guest-claimed-replay-key',
+            $input
+        );
+
+        $this->assertSame(201, $result['code']);
+
+        $order = $result['order'];
+
+        $this->authenticate($this->sellerId);
+
+        $payment = $this->cash();
+
+        $first = $this->postJson(
+            $this->confirmUrl($order['id']),
+            $payment
+        )->assertOk();
+
+        $this->authenticate($this->buyerId);
+
+        $this->getJson('/api/tickets')
+            ->assertOk()
+            ->assertJsonCount(3, 'tickets');
+
+        $this->authenticate($this->sellerId);
+
+        $second = $this->postJson(
+            $this->confirmUrl($order['id']),
+            $payment
+        )->assertOk()
+            ->assertJsonPath('alreadyIssued', true);
+
+        $this->assertSame(
+            $first->json('ticketIds'),
+            $second->json('ticketIds')
+        );
+
+        $repeat = $this->createOrder(
+            'guest-claimed-replay-key',
+            $input
+        );
+
+        $this->assertSame(409, $repeat['code']);
+
+        $this->assertSame(2, $this->inventory()['sold']);
+        $this->assertSame(0, $this->inventory()['reserved']);
+        $this->assertSame(1, $this->inventory('vip')['sold']);
+
+        $this->get(
+            $this->ticketsPdfUrl($order['id'])
+        )->assertOk();
+
+        $saved = $this->orderRef($order['id'])
+            ->snapshot()->data();
+
+        $this->assertSame(
+            $this->buyerId,
+            $saved['userId']
+        );
+
+        $this->assertSame(
+            $first->json('ticketIds'),
+            $saved['issuedTicketIds']
+        );
+    }
+
+    public function test_anonymous_payment_replay_after_claim(): void
+    {
+        $result = $this->createOrder(
+            'anonymous-claimed-replay-key',
+            ['buyerMode' => 'anonymous']
+        );
+
+        $this->assertSame(201, $result['code']);
+
+        $order = $result['order'];
+
+        $this->authenticate($this->sellerId);
+
+        $payment = $this->cash();
+
+        $first = $this->postJson(
+            $this->confirmUrl($order['id']),
+            $payment
+        )->assertOk();
+
+        $saved = $this->orderRef($order['id'])
+            ->snapshot()->data();
+
+        $codeService = new
+            \App\Services\PresentialClaimCodeService();
+
+        $code = $codeService->printable($saved);
+
+        $this->assertNotEmpty($code);
+
+        $this->authenticate($this->buyerId);
+
+        $this->postJson(
+            '/api/presential-purchases/claim',
+            [
+                'orderId' => $order['id'],
+                'claimCode' => $code,
+            ]
+        )->assertOk();
+
+        $this->authenticate($this->sellerId);
+
+        $second = $this->postJson(
+            $this->confirmUrl($order['id']),
+            $payment
+        )->assertOk()
+            ->assertJsonPath('alreadyIssued', true);
+
+        $this->assertSame(
+            $first->json('ticketIds'),
+            $second->json('ticketIds')
+        );
+
+        $repeat = $this->createOrder(
+            'anonymous-claimed-replay-key',
+            ['buyerMode' => 'anonymous']
+        );
+
+        $this->assertSame(409, $repeat['code']);
+
+        $saved = $this->orderRef($order['id'])
+            ->snapshot()->data();
+
+        $this->assertNull(
+            $codeService->printable($saved)
+        );
+
+        $this->get(
+            $this->ticketsPdfUrl($order['id'])
+        )->assertOk();
+
+        $this->assertSame(2, $this->inventory()['sold']);
+        $this->assertSame(0, $this->inventory()['reserved']);
+        $this->assertSame(1, $this->inventory('vip')['sold']);
+    }
+
+    public function test_concurrent_anonymous_claim_has_one_owner(): void
+    {
+        $secondBuyer = $this->prefix . '-second-buyer';
+
+        $this->createUser($secondBuyer, 'customer');
+
+        $result = $this->createOrder(
+            'anonymous-concurrent-claim-key',
+            ['buyerMode' => 'anonymous']
+        );
+
+        $this->assertSame(201, $result['code']);
+
+        $order = $result['order'];
+
+        $this->authenticate($this->sellerId);
+
+        $response = $this->postJson(
+            $this->confirmUrl($order['id']),
+            $this->cash()
+        )->assertOk();
+
+        $saved = $this->orderRef($order['id'])
+            ->snapshot()->data();
+
+        $code = (new \App\Services\PresentialClaimCodeService())
+            ->printable($saved);
+
+        $this->assertNotEmpty($code);
+
+        $results = $this->runPaymentWorkers([
+            [
+                'uid' => $this->buyerId,
+                'orderId' => $order['id'],
+                'input' => ['claimCode' => $code],
+            ],
+            [
+                'uid' => $secondBuyer,
+                'orderId' => $order['id'],
+                'input' => ['claimCode' => $code],
+            ],
+        ], 'PresentialClaimConcurrencyWorker.php');
+
+        foreach ($results as $result) {
+            $this->assertTrue(
+                $result['success'],
+                json_encode($results)
+            );
+        }
+
+        $counts = array_column(
+            $results,
+            'claimedTickets'
+        );
+
+        sort($counts);
+
+        $this->assertSame([0, 3], $counts);
+
+        $winner = $results[0]['claimedTickets'] === 3
+            ? $results[0]['uid']
+            : $results[1]['uid'];
+
+        $after = $this->orderRef($order['id'])
+            ->snapshot()->data();
+
+        $this->assertSame(
+            $winner,
+            $after['userId']
+        );
+
+        $this->assertNull($after['claimCodeHash']);
+        $this->assertNull($after['claimCodeEncrypted']);
+
+        foreach ($response->json('ticketIds') as $ticketId) {
+            $ticket = $this->firestore
+                ->collection('tickets')
+                ->document($ticketId)
+                ->snapshot()->data();
+
+            $this->assertSame(
+                $winner,
+                $ticket['userId']
+            );
+        }
+
+        $this->assertSame(2, $this->inventory()['sold']);
+        $this->assertSame(0, $this->inventory()['reserved']);
+        $this->assertSame(1, $this->inventory('vip')['sold']);
+    }
+
+    public function test_anonymous_ticket_can_be_scanned(): void
+    {
+        $result = $this->createOrder(
+            'anonymous-scanner-key',
+            ['buyerMode' => 'anonymous']
+        );
+
+        $this->assertSame(201, $result['code']);
+
+        $order = $result['order'];
+
+        $this->authenticate($this->sellerId);
+
+        $response = $this->postJson(
+            $this->confirmUrl($order['id']),
+            $this->cash()
+        )->assertOk();
+
+        $ticketId = $response->json('ticketIds')[0];
+
+        $ticket = $this->firestore
+            ->collection('tickets')
+            ->document($ticketId)
+            ->snapshot()->data();
+
+        $token = \Illuminate\Support\Facades\Crypt::decryptString(
+            $ticket['qrTokenEncrypted']
+        );
+
+        // Abrir el periodo de acceso del evento.
+        $this->event->update([
+            [
+                'path' => 'date',
+                'value' => new Timestamp(
+                    new DateTimeImmutable('-1 hour')
+                ),
+            ],
+            [
+                'path' => 'endAt',
+                'value' => new Timestamp(
+                    new DateTimeImmutable('+2 hours')
+                ),
+            ],
+        ]);
+
+        $assignment = $this->event
+            ->collection('staffAssignments')
+            ->document($this->staffId);
+
+        $this->documents[] = $assignment;
+
+        $assignment->set([
+            'eventId' => $this->eventId,
+            'sellerId' => $this->sellerId,
+            'staffId' => $this->staffId,
+            'assignedBy' => $this->sellerId,
+            'status' => 'active',
+        ]);
+
+        $this->documents[] = $this->firestore
+            ->collection('audit_logs')
+            ->document(
+                hash('sha256', 'ticket-access:' . $ticketId)
+            );
+
+        $scanner = app(
+            \App\Services\TicketAccessService::class
+        );
+
+        $first = $scanner->validate(
+            $this->firestore,
+            $this->staffId,
+            $this->eventId,
+            $token
+        );
+
+        $this->assertSame(
+            200,
+            $first['code']
+        );
+
+        $this->assertTrue($first['accepted']);
+
+        $second = $scanner->validate(
+            $this->firestore,
+            $this->staffId,
+            $this->eventId,
+            $token
+        );
+
+        $this->assertSame(409, $second['code']);
+
+        $this->assertSame(
+            'ALREADY_USED',
+            $second['reason']
+        );
+
+        $this->assertSame(2, $this->inventory()['sold']);
+        $this->assertSame(0, $this->inventory()['reserved']);
+        $this->assertSame(1, $this->inventory('vip')['sold']);
+    }
+
+    public function test_private_receipt_requires_explicit_request(): void
+    {
+        $result = $this->createOrder(
+            'anonymous-private-receipt-key',
+            ['buyerMode' => 'anonymous']
+        );
+
+        $this->assertSame(201, $result['code']);
+
+        $orderId = $result['order']['id'];
+
+        $this->authenticate($this->sellerId);
+
+        $this->postJson(
+            $this->confirmUrl($orderId),
+            $this->cash()
+        )->assertOk();
+
+        $url = $this->ticketsPdfUrl($orderId);
+
+        // Reimpresion normal sin comprobante privado.
+        $normal = $this->get($url)->assertOk();
+
+        $private = $this->get(
+            $url . '?includeClaimCode=1'
+        )->assertOk();
+
+        $this->assertStringStartsWith(
+            '%PDF-',
+            $normal->getContent()
+        );
+
+        $this->assertStringStartsWith(
+            '%PDF-',
+            $private->getContent()
+        );
+
+        $this->assertSame(
+            3,
+            preg_match_all('/\/Type\s*\/Page\b/', $normal->getContent())
+        );
+
+        $this->assertSame(
+            4,
+            preg_match_all('/\/Type\s*\/Page\b/', $private->getContent())
+        );
+
+        $this->get(
+            $url . '?includeClaimCode=invalid'
+        )->assertStatus(422);
+
+        $saved = $this->orderRef($orderId)
+            ->snapshot()->data();
+
+        $code = (new \App\Services\PresentialClaimCodeService())
+            ->printable($saved);
+
+        $this->assertNotEmpty($code);
+
+        $this->authenticate($this->buyerId);
+
+        $this->postJson(
+            '/api/presential-purchases/claim',
+            [
+                'orderId' => $orderId,
+                'claimCode' => $code,
+            ]
+        )->assertOk();
+
+        $this->authenticate($this->sellerId);
+
+        $after = $this->get(
+            $url . '?includeClaimCode=1'
+        )->assertOk();
+
+        $this->assertSame(
+            3,
+            preg_match_all('/\/Type\s*\/Page\b/', $after->getContent())
+        );
+
+        $this->assertSame(2, $this->inventory()['sold']);
+        $this->assertSame(0, $this->inventory()['reserved']);
+        $this->assertSame(1, $this->inventory('vip')['sold']);
     }
 
     public function test_default_settings_allow_cash(): void
@@ -1289,7 +2533,8 @@ class PresentialPaymentIntegrationTest extends TestCase
     }
 
     private function runPaymentWorkers(
-        array $operations
+        array $operations,
+        string $worker = 'PresentialPaymentConcurrencyWorker.php'
     ): array {
         $processes = [];
         $inputs = [];
@@ -1302,9 +2547,9 @@ class PresentialPaymentIntegrationTest extends TestCase
                     [
                         PHP_BINARY,
                         base_path(
-                            'tests/Support/PresentialPaymentConcurrencyWorker.php'
+                            'tests/Support/' . $worker
                         ),
-                        $this->sellerId,
+                        $operation['uid'] ?? $this->sellerId,
                         $this->eventId,
                         $operation['orderId'],
                         base64_encode(
