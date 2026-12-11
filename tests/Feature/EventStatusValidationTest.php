@@ -61,7 +61,7 @@ class EventStatusValidationTest extends TestCase
 
         $this->withToken('token-ficticio')
             ->patchJson('/api/events/evento-prueba/status', [
-                'status' => 'cancelled',
+                'status' => 'invalid_status',
             ])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['status']);

@@ -65,7 +65,7 @@ class EventStatusController extends Controller
             'status' => [
                 'required',
                 'string',
-                'in:published,unpublished',
+                'in:published,unpublished,cancelled',
             ],
         ]);
 
@@ -141,7 +141,19 @@ class EventStatusController extends Controller
                     $canUnpublish = $newStatus === 'unpublished'
                         && $currentStatus === 'published';
 
-                    if (!$canPublish && !$canUnpublish) {
+                    // La cancelacion definitiva es administrativa.
+                    if ($newStatus === 'cancelled' && $role !== 'admin') {
+                        return [
+                            'code' => 403,
+                            'message' => 'Solo un administrador puede cancelar eventos.',
+                        ];
+                    }
+
+                    $canCancel = $newStatus === 'cancelled'
+                        && $currentStatus === 'published'
+                        && $role === 'admin';
+
+                    if (!$canPublish && !$canUnpublish && !$canCancel) {
                         return [
                             'code' => 422,
                             'message' => 'No se permite este cambio de estado.',
@@ -159,6 +171,26 @@ class EventStatusController extends Controller
                                 'El evento necesita fechas de inicio y ' .
                                 'finalización válidas para publicarse.',
                         ];
+                    }
+
+                    // Validar información e inventario al publicar.
+                    if ($newStatus === 'published') {
+                        $publication = app(
+                            \App\Services\EventPublicationValidator::class
+                        )->validate(
+                            $transaction,
+                            $document,
+                            $event
+                        );
+
+                        if (!$publication['valid']) {
+                            return [
+                                'code' => 422,
+                                'message' =>
+                                    'El evento no cumple los requisitos de publicación.',
+                                'errors' => $publication['errors'],
+                            ];
+                        }
                     }
 
                     // Preparar los datos de auditoría.
@@ -203,7 +235,7 @@ class EventStatusController extends Controller
                         'code' => 200,
                         'message' => $newStatus === 'published'
                             ? 'Evento publicado correctamente.'
-                            : 'Evento despublicado correctamente.',
+                            : ($newStatus === 'cancelled' ? 'Evento cancelado correctamente.' : 'Evento despublicado correctamente.'),
                         'event' => [
                             'id' => $document->id(),
                             'status' => $newStatus,

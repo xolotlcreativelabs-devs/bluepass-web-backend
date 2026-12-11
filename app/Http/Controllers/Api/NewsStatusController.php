@@ -65,7 +65,7 @@ class NewsStatusController extends Controller
             'status' => [
                 'required',
                 'string',
-                'in:published,unpublished',
+                'in:published,unpublished,archived',
             ],
         ]);
 
@@ -125,8 +125,8 @@ class NewsStatusController extends Controller
                     // Definir los cambios de estado permitidos.
                     $allowedTransitions = [
                         'draft' => ['published'],
-                        'published' => ['unpublished'],
-                        'unpublished' => ['published'],
+                        'published' => ['unpublished', 'archived'],
+                        'unpublished' => ['published', 'archived'], 'archived' => ['published'],
                     ];
 
                     if (
@@ -211,7 +211,7 @@ class NewsStatusController extends Controller
                         'code' => 200,
                         'message' => $requestedStatus === 'published'
                             ? 'Noticia publicada correctamente.'
-                            : 'Noticia despublicada correctamente.',
+                            : ($requestedStatus === 'archived' ? 'Noticia archivada correctamente.' : 'Noticia despublicada correctamente.'),
                         'news' => [
                             'id' => $document->id(),
                             'status' => $requestedStatus,

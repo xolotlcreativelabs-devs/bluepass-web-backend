@@ -354,6 +354,31 @@ class TicketIssuanceService
             ->collection('events')
             ->document($eventId);
 
+        // Consultar el estado del evento dentro de la transaccion.
+        // Una cancelacion concurrente no debe permitir nuevas emisiones.
+        $eventSnapshot = $transaction->snapshot($eventDocument);
+
+        if (!$eventSnapshot->exists()) {
+            throw new RuntimeException(
+                'El evento del pedido no existe.'
+            );
+        }
+
+        $event = $eventSnapshot->data();
+
+        if (!is_array($event)) {
+            throw new RuntimeException(
+                'Los datos del evento son invalidos.'
+            );
+        }
+
+        if (($event['status'] ?? null) === 'cancelled') {
+            throw new \DomainException(
+                'No se pueden emitir boletos para un evento cancelado.',
+                409
+            );
+        }
+
         $reservationDocument = $eventDocument
             ->collection('reservations')
             ->document($reservationId);

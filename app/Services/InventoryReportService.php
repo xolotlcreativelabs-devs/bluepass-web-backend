@@ -403,7 +403,7 @@ class InventoryReportService
             ) ? $event['sellerId'] : null,
             'eventStatus' => in_array(
                 $eventStatus,
-                ['draft', 'published', 'unpublished'],
+                ['draft', 'published', 'unpublished', 'cancelled'],
                 true
             ) ? $eventStatus : 'unknown',
             'ticketTypeId' => $typeId,
