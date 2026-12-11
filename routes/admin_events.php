@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\AdminEventDirectoryController;
+use App\Http\Controllers\Api\AdminEventTicketTypeController;
 use App\Http\Controllers\Api\EventStaffReactivationController;
 use App\Http\Controllers\Api\PrivateEventController;
 use Illuminate\Support\Facades\Route;
@@ -19,6 +20,12 @@ Route::middleware([
     Route::get(
         '/admin/events/{id}',
         [PrivateEventController::class, 'adminShow']
+    )->where('id', '[A-Za-z0-9_-]{1,128}');
+
+    // Consulta administrativa de tipos de boletos.
+    Route::get(
+        '/admin/events/{id}/ticket-types',
+        [AdminEventTicketTypeController::class, 'index']
     )->where('id', '[A-Za-z0-9_-]{1,128}');
 
     Route::get(

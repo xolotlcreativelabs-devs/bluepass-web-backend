@@ -2208,6 +2208,410 @@ class PrivateModerationIntegrationTest extends TestCase
         );
     }
 
+    private function createAdminQueryTicketType(
+        string $eventId,
+        string $typeId,
+        array $extra = []
+    ): array {
+        $reference = $this->firestore
+            ->collection('events')
+            ->document($eventId)
+            ->collection('ticketTypes')
+            ->document($typeId);
+
+        $data = array_merge([
+            'name' => 'General',
+            'description' => 'Entrada general al evento.',
+            'category' => 'general',
+            'price' => 50000,
+            'currency' => 'MXN',
+            'capacity' => 100,
+            'sold' => 10,
+            'reserved' => 5,
+            'status' => 'active',
+            'saleStartAt' => new Timestamp(
+                new DateTimeImmutable('2026-12-01T10:00:00-06:00')
+            ),
+            'saleEndAt' => new Timestamp(
+                new DateTimeImmutable('2027-01-01T18:00:00-06:00')
+            ),
+        ], $extra);
+
+        $this->documents[] = $reference;
+
+        $reference->create($data);
+
+        return $data;
+    }
+
+    private function adminTicketTypesUrl(
+        string $eventId
+    ): string {
+        return '/api/admin/events/'
+            . $eventId
+            . '/ticket-types';
+    }
+
+    private function verifyAdminTicketTypesEventStatus(
+        string $status
+    ): void {
+        $id = $this->createEvent($status);
+
+        $this->createAdminQueryTicketType(
+            $id,
+            'general'
+        );
+
+        $this->createAdminQueryTicketType(
+            $id,
+            'vip',
+            [
+                'name' => 'VIP',
+                'category' => 'vip',
+                'price' => 120000,
+                'status' => 'inactive',
+            ]
+        );
+
+        $this->authenticate($this->adminId);
+
+        $this->getJson(
+            $this->adminTicketTypesUrl($id)
+        )
+            ->assertOk()
+            ->assertJsonPath('eventId', $id)
+            ->assertJsonPath('eventStatus', $status)
+            ->assertJsonPath('count', 2)
+            ->assertJsonPath(
+                'ticketTypes.0.status',
+                'active'
+            )
+            ->assertJsonPath(
+                'ticketTypes.1.status',
+                'inactive'
+            );
+    }
+
+    public function test_admin_ticket_types_lists_published_event(): void
+    {
+        $this->verifyAdminTicketTypesEventStatus(
+            'published'
+        );
+    }
+
+    public function test_admin_ticket_types_lists_draft_event(): void
+    {
+        $this->verifyAdminTicketTypesEventStatus(
+            'draft'
+        );
+    }
+
+    public function test_admin_ticket_types_lists_unpublished_event(): void
+    {
+        $this->verifyAdminTicketTypesEventStatus(
+            'unpublished'
+        );
+    }
+
+    public function test_admin_ticket_types_lists_cancelled_event(): void
+    {
+        $this->verifyAdminTicketTypesEventStatus(
+            'cancelled'
+        );
+    }
+
+    public function test_admin_ticket_types_returns_expected_fields(): void
+    {
+        $id = $this->createEvent('draft');
+
+        $this->createAdminQueryTicketType(
+            $id,
+            'general',
+            ['privateField' => 'private-test-value']
+        );
+
+        $this->authenticate($this->adminId);
+
+        $response = $this->getJson(
+            $this->adminTicketTypesUrl($id)
+        );
+
+        $response
+            ->assertOk()
+            ->assertJsonPath('ticketTypes.0.id', 'general')
+            ->assertJsonPath('ticketTypes.0.eventId', $id)
+            ->assertJsonPath('ticketTypes.0.name', 'General')
+            ->assertJsonPath(
+                'ticketTypes.0.description',
+                'Entrada general al evento.'
+            )
+            ->assertJsonPath(
+                'ticketTypes.0.category',
+                'general'
+            )
+            ->assertJsonPath('ticketTypes.0.price', 50000)
+            ->assertJsonPath('ticketTypes.0.currency', 'MXN')
+            ->assertJsonPath('ticketTypes.0.capacity', 100)
+            ->assertJsonPath('ticketTypes.0.status', 'active')
+            ->assertJsonMissing([
+                'privateField' => 'private-test-value',
+            ]);
+
+        $ticket = $response->json('ticketTypes.0');
+
+        $this->assertCount(11, $ticket);
+
+        $this->assertIsString(
+            $ticket['saleStartAt']
+        );
+
+        $this->assertIsString(
+            $ticket['saleEndAt']
+        );
+
+        $this->assertArrayNotHasKey(
+            'maxPerUser',
+            $ticket
+        );
+    }
+
+    public function test_admin_ticket_types_supports_missing_description(): void
+    {
+        $id = $this->createEvent('draft');
+
+        $this->createAdminQueryTicketType(
+            $id,
+            'general',
+            ['description' => null]
+        );
+
+        $this->authenticate($this->adminId);
+
+        $this->getJson(
+            $this->adminTicketTypesUrl($id)
+        )
+            ->assertOk()
+            ->assertJsonPath(
+                'ticketTypes.0.description',
+                null
+            );
+    }
+
+    public function test_admin_ticket_types_returns_empty_list(): void
+    {
+        $id = $this->createEvent('draft');
+
+        $this->authenticate($this->adminId);
+
+        $this->getJson(
+            $this->adminTicketTypesUrl($id)
+        )
+            ->assertOk()
+            ->assertJsonPath('ticketTypes', [])
+            ->assertJsonPath('count', 0);
+    }
+
+    public function test_admin_ticket_types_rejects_missing_event(): void
+    {
+        $this->authenticate($this->adminId);
+
+        $this->getJson(
+            $this->adminTicketTypesUrl(
+                $this->prefix . '-missing-event'
+            )
+        )->assertNotFound();
+    }
+
+    public function test_admin_ticket_types_rejects_seller(): void
+    {
+        $id = $this->createEvent('draft');
+
+        $this->authenticate($this->sellerId);
+
+        $this->getJson(
+            $this->adminTicketTypesUrl($id)
+        )->assertForbidden();
+    }
+
+    public function test_admin_ticket_types_rejects_customer(): void
+    {
+        $id = $this->createEvent('published');
+
+        $customerId = $this->createUser('customer');
+
+        $this->authenticate($customerId);
+
+        $this->getJson(
+            $this->adminTicketTypesUrl($id)
+        )->assertForbidden();
+    }
+
+    public function test_admin_ticket_types_rejects_staff(): void
+    {
+        $id = $this->createEvent('published');
+
+        $staffId = $this->createUser('staff');
+
+        $this->authenticate($staffId);
+
+        $this->getJson(
+            $this->adminTicketTypesUrl($id)
+        )->assertForbidden();
+    }
+
+    public function test_admin_ticket_types_rejects_guest(): void
+    {
+        $id = $this->createEvent('draft');
+
+        $this->getJson(
+            $this->adminTicketTypesUrl($id)
+        )->assertUnauthorized();
+    }
+
+    public function test_admin_ticket_types_rejects_suspended_admin(): void
+    {
+        $id = $this->createEvent('draft');
+
+        $this->firestore
+            ->collection('users')
+            ->document($this->adminId)
+            ->update([
+                [
+                    'path' => 'status',
+                    'value' => 'suspended',
+                ],
+            ]);
+
+        $this->authenticate($this->adminId);
+
+        $this->getJson(
+            $this->adminTicketTypesUrl($id)
+        )->assertForbidden();
+    }
+
+    public function test_admin_ticket_types_supports_pagination(): void
+    {
+        $id = $this->createEvent('draft');
+
+        foreach (['a', 'b', 'c'] as $typeId) {
+            $this->createAdminQueryTicketType(
+                $id,
+                $typeId
+            );
+        }
+
+        $this->authenticate($this->adminId);
+
+        $this->getJson(
+            $this->adminTicketTypesUrl($id)
+            . '?limit=2'
+        )
+            ->assertOk()
+            ->assertJsonPath('count', 2)
+            ->assertJsonPath('ticketTypes.0.id', 'a')
+            ->assertJsonPath('ticketTypes.1.id', 'b')
+            ->assertJsonPath(
+                'pagination.hasNextPage',
+                true
+            )
+            ->assertJsonPath(
+                'pagination.nextCursor',
+                'b'
+            );
+
+        $this->authenticate($this->adminId);
+
+        $this->getJson(
+            $this->adminTicketTypesUrl($id)
+            . '?limit=2&cursor=b'
+        )
+            ->assertOk()
+            ->assertJsonPath('count', 1)
+            ->assertJsonPath('ticketTypes.0.id', 'c')
+            ->assertJsonPath(
+                'pagination.hasNextPage',
+                false
+            )
+            ->assertJsonPath(
+                'pagination.nextCursor',
+                null
+            );
+    }
+
+    public function test_admin_ticket_types_rejects_invalid_cursor(): void
+    {
+        $id = $this->createEvent('draft');
+
+        $this->authenticate($this->adminId);
+
+        $this->getJson(
+            $this->adminTicketTypesUrl($id)
+            . '?cursor=missing-type'
+        )->assertStatus(422);
+    }
+
+    public function test_admin_ticket_types_rejects_unknown_parameters(): void
+    {
+        $id = $this->createEvent('draft');
+
+        $this->authenticate($this->adminId);
+
+        $this->getJson(
+            $this->adminTicketTypesUrl($id)
+            . '?sellerId=another-seller'
+        )->assertStatus(422);
+    }
+
+    public function test_admin_ticket_types_does_not_modify_documents(): void
+    {
+        $id = $this->createEvent('unpublished');
+
+        $this->createAdminQueryTicketType(
+            $id,
+            'general'
+        );
+
+        $reference = $this->firestore
+            ->collection('events')
+            ->document($id)
+            ->collection('ticketTypes')
+            ->document('general');
+
+        $beforeTicket = $reference
+            ->snapshot()
+            ->data();
+
+        $beforeEvent = $this->read('events', $id);
+
+        $beforeAudits = $this->readAudits($id);
+
+        $this->authenticate($this->adminId);
+
+        $this->getJson(
+            $this->adminTicketTypesUrl($id)
+        )
+            ->assertOk()
+            ->assertHeader(
+                'Cache-Control',
+                'no-store, private'
+            );
+
+        $this->assertEquals(
+            $beforeTicket,
+            $reference->snapshot()->data()
+        );
+
+        $this->assertEquals(
+            $beforeEvent,
+            $this->read('events', $id)
+        );
+
+        $this->assertEquals(
+            $beforeAudits,
+            $this->readAudits($id)
+        );
+    }
+
     protected function tearDown(): void
     {
         try {
