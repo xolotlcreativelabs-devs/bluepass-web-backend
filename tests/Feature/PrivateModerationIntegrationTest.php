@@ -2612,6 +2612,1662 @@ class PrivateModerationIntegrationTest extends TestCase
         );
     }
 
+    private function hu18UpdateUrl(
+        string $eventId,
+        string $typeId = 'general'
+    ): string {
+        return '/api/events/' . $eventId
+            . '/ticket-types/' . $typeId;
+    }
+
+    private function hu18SellerUrl(
+        string $eventId
+    ): string {
+        return '/api/seller/events/'
+            . $eventId . '/ticket-types';
+    }
+
+    private function hu18CreateTicket(
+        array $extra = [],
+        string $status = 'draft',
+        ?string $sellerId = null
+    ): string {
+        $id = $this->createEvent(
+            $status,
+            $sellerId
+        );
+
+        $this->createAdminQueryTicketType(
+            $id,
+            'general',
+            $extra
+        );
+
+        return $id;
+    }
+
+    private function hu18ReadTicket(
+        string $eventId,
+        string $typeId = 'general'
+    ): array {
+        return $this->firestore
+            ->collection('events')
+            ->document($eventId)
+            ->collection('ticketTypes')
+            ->document($typeId)
+            ->snapshot()
+            ->data();
+    }
+
+    private function hu18Audits(
+        string $eventId
+    ): array {
+        $result = [];
+
+        $documents = $this->firestore
+            ->collection('audit_logs')
+            ->where('eventId', '=', $eventId)
+            ->documents();
+
+        foreach ($documents as $document) {
+            if (!$document->exists()) {
+                continue;
+            }
+
+            $data = $document->data();
+
+            if (($data['resourceType'] ?? null) === 'ticketTypes') {
+                $this->documents[] = $document->reference();
+
+                $result[] = $data;
+            }
+        }
+
+        return $result;
+    }
+
+    public function test_hu18_seller_can_increase_capacity(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['capacity' => 200]
+        )
+            ->assertOk()
+            ->assertJsonPath('changed', true)
+            ->assertJsonPath('ticketType.capacity', 200)
+            ->assertJsonPath('ticketType.sold', 10)
+            ->assertJsonPath('ticketType.reserved', 5)
+            ->assertJsonPath('ticketType.available', 185);
+
+        $ticket = $this->hu18ReadTicket($id);
+
+        $this->assertSame(200, $ticket['capacity']);
+        $this->assertSame(10, $ticket['sold']);
+        $this->assertSame(5, $ticket['reserved']);
+
+        $audits = $this->hu18Audits($id);
+
+        $this->assertCount(1, $audits);
+        $this->assertSame(
+            'updated',
+            $audits[0]['action']
+        );
+        $this->assertSame(
+            $this->sellerId,
+            $audits[0]['actorId']
+        );
+        $this->assertSame(
+            'seller',
+            $audits[0]['actorRole']
+        );
+        $this->assertSame(
+            ['capacity'],
+            $audits[0]['changedFields']
+        );
+        $this->assertSame(
+            100,
+            $audits[0]['previousValues']['capacity']
+        );
+        $this->assertSame(
+            200,
+            $audits[0]['newValues']['capacity']
+        );
+    }
+
+    public function test_hu18_seller_can_reduce_capacity(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['capacity' => 50]
+        )
+            ->assertOk()
+            ->assertJsonPath('ticketType.capacity', 50)
+            ->assertJsonPath('ticketType.available', 35);
+
+        $this->assertSame(
+            50,
+            $this->hu18ReadTicket($id)['capacity']
+        );
+
+        $this->assertCount(1, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_accepts_exact_minimum_capacity(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['capacity' => 15]
+        )
+            ->assertOk()
+            ->assertJsonPath('ticketType.capacity', 15)
+            ->assertJsonPath('ticketType.available', 0);
+
+        $this->assertCount(1, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_rejects_capacity_below_sold(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        $before = $this->hu18ReadTicket($id);
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['capacity' => 9]
+        )
+            ->assertStatus(409)
+            ->assertJsonPath(
+                'inventory.minimumCapacity',
+                15
+            );
+
+        $this->assertEquals(
+            $before,
+            $this->hu18ReadTicket($id)
+        );
+
+        $this->assertCount(0, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_rejects_capacity_below_reserved_inventory(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        $before = $this->hu18ReadTicket($id);
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['capacity' => 14]
+        )
+            ->assertStatus(409)
+            ->assertJsonPath(
+                'inventory.minimumCapacity',
+                15
+            );
+
+        $this->assertEquals(
+            $before,
+            $this->hu18ReadTicket($id)
+        );
+
+        $this->assertCount(0, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_rejects_invalid_capacities(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        foreach ([0, -1, 15.5, 1000001, null, 'abc'] as $value) {
+            $this->authenticate($this->sellerId);
+
+            $this->patchJson(
+                $this->hu18UpdateUrl($id),
+                ['capacity' => $value]
+            )->assertStatus(422);
+        }
+
+        $this->assertSame(
+            100,
+            $this->hu18ReadTicket($id)['capacity']
+        );
+
+        $this->assertCount(0, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_accepts_mxn_currency(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['currency' => 'MXN']
+        )
+            ->assertOk()
+            ->assertJsonPath('changed', false)
+            ->assertJsonPath('ticketType.currency', 'MXN');
+
+        $this->assertCount(0, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_can_restore_missing_currency(): void
+    {
+        $id = $this->hu18CreateTicket([
+            'currency' => null,
+        ]);
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['currency' => 'MXN']
+        )
+            ->assertOk()
+            ->assertJsonPath('changed', true)
+            ->assertJsonPath('ticketType.currency', 'MXN');
+
+        $this->assertSame(
+            'MXN',
+            $this->hu18ReadTicket($id)['currency']
+        );
+
+        $this->assertCount(1, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_rejects_unsupported_currencies(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        foreach (['USD', 'EUR', 'BTC', null] as $currency) {
+            $this->authenticate($this->sellerId);
+
+            $this->patchJson(
+                $this->hu18UpdateUrl($id),
+                ['currency' => $currency]
+            )->assertStatus(422);
+        }
+
+        $this->assertSame(
+            'MXN',
+            $this->hu18ReadTicket($id)['currency']
+        );
+
+        $this->assertCount(0, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_can_deactivate_without_reservations(): void
+    {
+        $id = $this->hu18CreateTicket([
+            'reserved' => 0,
+        ]);
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['status' => 'inactive']
+        )
+            ->assertOk()
+            ->assertJsonPath('ticketType.status', 'inactive')
+            ->assertJsonPath('ticketType.sold', 10);
+
+        $ticket = $this->hu18ReadTicket($id);
+
+        $this->assertSame('inactive', $ticket['status']);
+        $this->assertSame(10, $ticket['sold']);
+
+        $this->assertCount(1, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_rejects_deactivation_with_reservations(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        $before = $this->hu18ReadTicket($id);
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['status' => 'inactive']
+        )->assertStatus(409);
+
+        $this->assertEquals(
+            $before,
+            $this->hu18ReadTicket($id)
+        );
+
+        $this->assertCount(0, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_can_reactivate_ticket_type(): void
+    {
+        $id = $this->hu18CreateTicket([
+            'status' => 'inactive',
+            'reserved' => 0,
+        ]);
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['status' => 'active']
+        )
+            ->assertOk()
+            ->assertJsonPath('ticketType.status', 'active');
+
+        $this->assertSame(
+            'active',
+            $this->hu18ReadTicket($id)['status']
+        );
+
+        $this->assertCount(1, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_rejects_deactivation_of_last_active_type(): void
+    {
+        $id = $this->hu18CreateTicket(
+            ['reserved' => 0],
+            'published'
+        );
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['status' => 'inactive']
+        )->assertStatus(409);
+
+        $this->assertSame(
+            'active',
+            $this->hu18ReadTicket($id)['status']
+        );
+
+        $this->assertCount(0, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_can_deactivate_when_another_type_is_active(): void
+    {
+        $id = $this->hu18CreateTicket(
+            ['reserved' => 0],
+            'published'
+        );
+
+        $this->createAdminQueryTicketType(
+            $id,
+            'vip',
+            [
+                'name' => 'VIP',
+                'status' => 'active',
+            ]
+        );
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['status' => 'inactive']
+        )
+            ->assertOk()
+            ->assertJsonPath('ticketType.status', 'inactive');
+
+        $this->assertSame(
+            'active',
+            $this->hu18ReadTicket($id, 'vip')['status']
+        );
+
+        $this->assertCount(1, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_rejects_invalid_ticket_status(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['status' => 'deleted']
+        )->assertStatus(422);
+
+        $this->assertCount(0, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_rejects_cancelled_event_updates(): void
+    {
+        $id = $this->hu18CreateTicket(
+            [],
+            'cancelled'
+        );
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['capacity' => 200]
+        )->assertStatus(409);
+
+        $this->assertSame(
+            100,
+            $this->hu18ReadTicket($id)['capacity']
+        );
+
+        $this->assertCount(0, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_rejects_unauthorized_inventory_fields(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        $before = $this->hu18ReadTicket($id);
+
+        foreach ([
+            'sold',
+            'reserved',
+            'sellerId',
+            'eventId',
+            'price',
+        ] as $field) {
+            $this->authenticate($this->sellerId);
+
+            $this->patchJson(
+                $this->hu18UpdateUrl($id),
+                [$field => 0]
+            )->assertStatus(422);
+        }
+
+        $this->assertEquals(
+            $before,
+            $this->hu18ReadTicket($id)
+        );
+
+        $this->assertCount(0, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_rejects_other_seller(): void
+    {
+        $id = $this->hu18CreateTicket(
+            [],
+            'draft',
+            $this->otherSellerId
+        );
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['capacity' => 200]
+        )->assertNotFound();
+
+        $this->assertSame(
+            100,
+            $this->hu18ReadTicket($id)['capacity']
+        );
+
+        $this->assertCount(0, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_rejects_admin_update(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['capacity' => 200]
+        )->assertForbidden();
+
+        $this->assertCount(0, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_rejects_customer_update(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        $customer = $this->createUser('customer');
+
+        $this->authenticate($customer);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['capacity' => 200]
+        )->assertForbidden();
+
+        $this->assertCount(0, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_rejects_staff_update(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        $staff = $this->createUser('staff');
+
+        $this->authenticate($staff);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['capacity' => 200]
+        )->assertForbidden();
+
+        $this->assertCount(0, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_rejects_guest_update(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['capacity' => 200]
+        )->assertUnauthorized();
+
+        $this->assertCount(0, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_rejects_suspended_seller(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        $this->firestore
+            ->collection('users')
+            ->document($this->sellerId)
+            ->update([
+                [
+                    'path' => 'status',
+                    'value' => 'suspended',
+                ],
+            ]);
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['capacity' => 200]
+        )->assertForbidden();
+
+        $this->assertCount(0, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_rejects_missing_ticket_type(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id, 'missing'),
+            ['capacity' => 200]
+        )->assertNotFound();
+
+        $this->assertCount(0, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_rejects_empty_update(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            []
+        )->assertStatus(422);
+
+        $this->assertCount(0, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_repeated_update_does_not_duplicate_audit(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['capacity' => 200]
+        )
+            ->assertOk()
+            ->assertJsonPath('changed', true);
+
+        $before = $this->hu18ReadTicket($id);
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['capacity' => 200]
+        )
+            ->assertOk()
+            ->assertJsonPath('changed', false);
+
+        $this->assertEquals(
+            $before,
+            $this->hu18ReadTicket($id)
+        );
+
+        $this->assertCount(1, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_updates_multiple_fields_atomically(): void
+    {
+        $id = $this->hu18CreateTicket([
+            'reserved' => 0,
+            'currency' => null,
+        ]);
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            [
+                'capacity' => 200,
+                'currency' => 'MXN',
+                'status' => 'inactive',
+            ]
+        )
+            ->assertOk()
+            ->assertJsonPath('ticketType.capacity', 200)
+            ->assertJsonPath('ticketType.currency', 'MXN')
+            ->assertJsonPath('ticketType.status', 'inactive');
+
+        $audits = $this->hu18Audits($id);
+
+        $this->assertCount(1, $audits);
+
+        $this->assertEqualsCanonicalizing(
+            ['capacity', 'currency', 'status'],
+            $audits[0]['changedFields']
+        );
+    }
+
+    public function test_hu18_rejects_invalid_combined_update_without_changes(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        $before = $this->hu18ReadTicket($id);
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            [
+                'capacity' => 200,
+                'status' => 'inactive',
+            ]
+        )->assertStatus(409);
+
+        $this->assertEquals(
+            $before,
+            $this->hu18ReadTicket($id)
+        );
+
+        $this->assertCount(0, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_seller_lists_active_and_inactive_types(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        $this->createAdminQueryTicketType(
+            $id,
+            'vip',
+            [
+                'name' => 'VIP',
+                'status' => 'inactive',
+            ]
+        );
+
+        $this->authenticate($this->sellerId);
+
+        $this->getJson(
+            $this->hu18SellerUrl($id)
+        )
+            ->assertOk()
+            ->assertJsonPath('eventId', $id)
+            ->assertJsonPath('eventStatus', 'draft')
+            ->assertJsonPath('count', 2)
+            ->assertJsonPath('ticketTypes.0.status', 'active')
+            ->assertJsonPath('ticketTypes.1.status', 'inactive');
+    }
+
+    public function test_hu18_seller_cannot_list_another_sellers_types(): void
+    {
+        $id = $this->hu18CreateTicket(
+            [],
+            'draft',
+            $this->otherSellerId
+        );
+
+        $this->authenticate($this->sellerId);
+
+        $this->getJson(
+            $this->hu18SellerUrl($id)
+        )->assertNotFound();
+    }
+
+    public function test_hu18_admin_cannot_use_seller_ticket_directory(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        $this->authenticate($this->adminId);
+
+        $this->getJson(
+            $this->hu18SellerUrl($id)
+        )->assertForbidden();
+    }
+
+    public function test_hu18_public_directory_excludes_deactivated_type(): void
+    {
+        $id = $this->hu18CreateTicket(
+            ['reserved' => 0],
+            'published'
+        );
+
+        $this->createAdminQueryTicketType(
+            $id,
+            'vip'
+        );
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['status' => 'inactive']
+        )->assertOk();
+
+        $this->getJson(
+            '/api/events/' . $id . '/ticket-types'
+        )
+            ->assertOk()
+            ->assertJsonCount(1, 'ticketTypes')
+            ->assertJsonPath('ticketTypes.0.id', 'vip');
+
+        $this->assertCount(1, $this->hu18Audits($id));
+    }
+
+    public function test_hu18_rejects_inconsistent_existing_inventory(): void
+    {
+        $id = $this->hu18CreateTicket([
+            'capacity' => 10,
+            'sold' => 10,
+            'reserved' => 5,
+        ]);
+
+        $before = $this->hu18ReadTicket($id);
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['capacity' => 200]
+        )->assertStatus(409);
+
+        $this->assertEquals(
+            $before,
+            $this->hu18ReadTicket($id)
+        );
+
+        $this->assertCount(0, $this->hu18Audits($id));
+    }
+
+    private function hu18CreateCommercialEvent(): string
+    {
+        $now = new DateTimeImmutable();
+
+        return $this->hu18CreateTicket([
+            'capacity' => 20,
+            'sold' => 10,
+            'reserved' => 0,
+            'saleStartAt' => new Timestamp(
+                $now->modify('-1 day')
+            ),
+            'saleEndAt' => new Timestamp(
+                $now->modify('+5 days')
+            ),
+        ], 'published');
+    }
+
+    private function hu18ReserveTickets(
+        string $eventId,
+        string $customerId,
+        bool $multiple = false
+    ): string {
+        $this->authenticate($customerId);
+
+        $payload = $multiple
+            ? [
+                'items' => [
+                    [
+                        'ticketTypeId' => 'general',
+                        'quantity' => 5,
+                    ],
+                ],
+            ]
+            : [
+                'ticketTypeId' => 'general',
+                'quantity' => 5,
+            ];
+
+        $response = $this->postJson(
+            '/api/events/' . $eventId . '/reservations',
+            $payload
+        );
+
+        $response->assertCreated();
+
+        $reservationId = $response->json(
+            'reservation.id'
+        );
+
+        $this->assertIsString($reservationId);
+
+        $reference = $this->firestore
+            ->collection('events')
+            ->document($eventId)
+            ->collection('reservations')
+            ->document($reservationId);
+
+        $this->documents[] = $reference;
+
+        return $reservationId;
+    }
+
+    public function test_hu18_real_reservation_protects_capacity(): void
+    {
+        $id = $this->hu18CreateCommercialEvent();
+
+        $customer = $this->createUser('customer');
+
+        $reservationId = $this->hu18ReserveTickets(
+            $id,
+            $customer
+        );
+
+        $this->assertSame(
+            5,
+            $this->hu18ReadTicket($id)['reserved']
+        );
+
+        $reference = $this->firestore
+            ->collection('events')
+            ->document($id)
+            ->collection('reservations')
+            ->document($reservationId);
+
+        $beforeReservation = $reference
+            ->snapshot()
+            ->data();
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['capacity' => 14]
+        )
+            ->assertStatus(409)
+            ->assertJsonPath(
+                'inventory.minimumCapacity',
+                15
+            );
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['capacity' => 15]
+        )
+            ->assertOk()
+            ->assertJsonPath(
+                'ticketType.available',
+                0
+            );
+
+        $this->assertEquals(
+            $beforeReservation,
+            $reference->snapshot()->data()
+        );
+
+        $this->assertCount(
+            1,
+            $this->hu18Audits($id)
+        );
+
+        $this->authenticate($customer);
+
+        $this->postJson(
+            '/api/events/' . $id . '/reservations',
+            [
+                'ticketTypeId' => 'general',
+                'quantity' => 1,
+            ]
+        )->assertStatus(409);
+    }
+
+    public function test_hu18_multiple_reservation_protects_capacity(): void
+    {
+        $id = $this->hu18CreateCommercialEvent();
+
+        $customer = $this->createUser('customer');
+
+        $this->hu18ReserveTickets(
+            $id,
+            $customer,
+            true
+        );
+
+        $this->assertSame(
+            5,
+            $this->hu18ReadTicket($id)['reserved']
+        );
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['capacity' => 14]
+        )->assertStatus(409);
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['status' => 'inactive']
+        )->assertStatus(409);
+
+        $this->assertSame(
+            'active',
+            $this->hu18ReadTicket($id)['status']
+        );
+
+        $this->assertCount(
+            0,
+            $this->hu18Audits($id)
+        );
+    }
+
+    public function test_hu18_release_allows_capacity_reduction(): void
+    {
+        $id = $this->hu18CreateCommercialEvent();
+
+        $customer = $this->createUser('customer');
+
+        $reservationId = $this->hu18ReserveTickets(
+            $id,
+            $customer
+        );
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['capacity' => 10]
+        )->assertStatus(409);
+
+        $this->authenticate($customer);
+
+        $this->deleteJson(
+            '/api/events/' . $id
+            . '/reservations/' . $reservationId
+        )->assertSuccessful();
+
+        $this->assertSame(
+            0,
+            $this->hu18ReadTicket($id)['reserved']
+        );
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['capacity' => 10]
+        )
+            ->assertOk()
+            ->assertJsonPath('ticketType.capacity', 10)
+            ->assertJsonPath('ticketType.sold', 10)
+            ->assertJsonPath('ticketType.reserved', 0)
+            ->assertJsonPath('ticketType.available', 0);
+
+        $this->assertCount(
+            1,
+            $this->hu18Audits($id)
+        );
+    }
+
+    public function test_hu18_expired_reservation_requires_release(): void
+    {
+        $id = $this->hu18CreateCommercialEvent();
+
+        $customer = $this->createUser('customer');
+
+        $reservationId = $this->hu18ReserveTickets(
+            $id,
+            $customer
+        );
+
+        $reference = $this->firestore
+            ->collection('events')
+            ->document($id)
+            ->collection('reservations')
+            ->document($reservationId);
+
+        $reference->update([
+            [
+                'path' => 'expiresAt',
+                'value' => new Timestamp(
+                    (new DateTimeImmutable())
+                        ->modify('-1 minute')
+                ),
+            ],
+        ]);
+
+        // Una reserva vencida todavía ocupa inventario
+        // hasta que el servicio existente la libera.
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['capacity' => 10]
+        )->assertStatus(409);
+
+        $this->assertSame(
+            5,
+            $this->hu18ReadTicket($id)['reserved']
+        );
+
+        // Ejecutar exclusivamente en Firestore Emulator.
+        $this->artisan('reservations:expire')
+            ->assertExitCode(0);
+
+        $this->assertSame(
+            'expired',
+            $reference->snapshot()->data()['status']
+        );
+
+        $this->assertSame(
+            0,
+            $this->hu18ReadTicket($id)['reserved']
+        );
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['capacity' => 10]
+        )
+            ->assertOk()
+            ->assertJsonPath('ticketType.capacity', 10)
+            ->assertJsonPath('ticketType.available', 0);
+
+        $this->assertCount(
+            1,
+            $this->hu18Audits($id)
+        );
+    }
+
+    public function test_hu18_inactive_type_rejects_new_reservations(): void
+    {
+        $id = $this->hu18CreateCommercialEvent();
+
+        $now = new DateTimeImmutable();
+
+        $this->createAdminQueryTicketType(
+            $id,
+            'vip',
+            [
+                'status' => 'active',
+                'reserved' => 0,
+                'saleStartAt' => new Timestamp(
+                    $now->modify('-1 day')
+                ),
+                'saleEndAt' => new Timestamp(
+                    $now->modify('+5 days')
+                ),
+            ]
+        );
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            $this->hu18UpdateUrl($id),
+            ['status' => 'inactive']
+        )->assertOk();
+
+        $customer = $this->createUser('customer');
+
+        $this->authenticate($customer);
+
+        $this->postJson(
+            '/api/events/' . $id . '/reservations',
+            [
+                'ticketTypeId' => 'general',
+                'quantity' => 1,
+            ]
+        )->assertStatus(409);
+
+        $this->authenticate($customer);
+
+        $this->postJson(
+            '/api/events/' . $id . '/reservations',
+            [
+                'items' => [
+                    [
+                        'ticketTypeId' => 'general',
+                        'quantity' => 1,
+                    ],
+                ],
+            ]
+        )->assertStatus(409);
+
+        $this->assertSame(
+            0,
+            $this->hu18ReadTicket($id)['reserved']
+        );
+
+        $this->assertCount(
+            1,
+            $this->hu18Audits($id)
+        );
+    }
+
+    private function hu18RunTogether(
+        string $eventId,
+        array $operations
+    ): array {
+        $barrier = sys_get_temp_dir()
+            . DIRECTORY_SEPARATOR
+            . 'bluepass-hu18-'
+            . bin2hex(random_bytes(8));
+
+        $this->assertTrue(mkdir($barrier));
+
+        $processes = [];
+        $results = [];
+
+        try {
+            foreach ($operations as $index => $operation) {
+                $process = new \Symfony\Component\Process\Process(
+                    [
+                        PHP_BINARY,
+                        base_path(
+                            'tests/Support/Hu18ConcurrencyWorker.php'
+                        ),
+                        $operation['operation'],
+                        $eventId,
+                        $operation['userId'],
+                        $operation['typeId'],
+                        $barrier,
+                        (string) ($index + 1),
+                    ],
+                    base_path(),
+                    [
+                        'APP_ENV' => 'testing',
+                        'FIRESTORE_EMULATOR_HOST' =>
+                            '127.0.0.1:8080',
+                        'GOOGLE_CLOUD_PROJECT' =>
+                            'demo-bluepass-hu04',
+                    ]
+                );
+
+                $process->setTimeout(90);
+
+                $processes[] = $process;
+
+                $process->start();
+            }
+
+            $deadline = microtime(true) + 30;
+
+            while (true) {
+                clearstatcache();
+
+                if (
+                    is_file($barrier . '/ready-1') &&
+                    is_file($barrier . '/ready-2')
+                ) {
+                    break;
+                }
+
+                foreach ($processes as $process) {
+                    if (!$process->isRunning()) {
+                        $this->fail(
+                            'El proceso termino antes de iniciar: '
+                            . $process->getErrorOutput()
+                            . $process->getOutput()
+                        );
+                    }
+                }
+
+                if (microtime(true) >= $deadline) {
+                    $this->fail(
+                        'Tiempo de sincronizacion agotado.'
+                    );
+                }
+
+                usleep(10000);
+            }
+
+            $this->assertNotFalse(
+                file_put_contents(
+                    $barrier . '/start',
+                    'start'
+                )
+            );
+
+            foreach ($processes as $process) {
+                $process->wait();
+
+                $this->assertTrue(
+                    $process->isSuccessful(),
+                    $process->getErrorOutput()
+                        . $process->getOutput()
+                );
+
+                $results[] = json_decode(
+                    trim($process->getOutput()),
+                    true,
+                    512,
+                    JSON_THROW_ON_ERROR
+                );
+            }
+
+            return $results;
+
+        } finally {
+            foreach ($processes as $process) {
+                if ($process->isRunning()) {
+                    $process->stop();
+                }
+            }
+
+            // Registrar documentos generados para su limpieza.
+            $event = $this->firestore
+                ->collection('events')
+                ->document($eventId);
+
+            foreach (
+                $event->collection('reservations')
+                    ->documents() as $reservation
+            ) {
+                if ($reservation->exists()) {
+                    $this->documents[] =
+                        $reservation->reference();
+                }
+            }
+
+            $this->hu18Audits($eventId);
+
+            foreach (
+                ['ready-1', 'ready-2', 'start']
+                as $filename
+            ) {
+                $path = $barrier
+                    . DIRECTORY_SEPARATOR
+                    . $filename;
+
+                if (is_file($path)) {
+                    unlink($path);
+                }
+            }
+
+            if (is_dir($barrier)) {
+                rmdir($barrier);
+            }
+        }
+    }
+
+    public function test_hu18_concurrent_reservation_and_capacity_reduction(): void
+    {
+        $id = $this->hu18CreateCommercialEvent();
+
+        $customer = $this->createUser('customer');
+
+        $results = $this->hu18RunTogether(
+            $id,
+            [
+                [
+                    'operation' => 'reduce',
+                    'userId' => $this->sellerId,
+                    'typeId' => 'general',
+                ],
+                [
+                    'operation' => 'reserve',
+                    'userId' => $customer,
+                    'typeId' => 'general',
+                ],
+            ]
+        );
+
+        $codes = array_column(
+            $results,
+            'httpStatus'
+        );
+
+        sort($codes);
+
+        $this->assertContains(
+            $codes,
+            [
+                [200, 409],
+                [201, 409],
+            ],
+            json_encode($results)
+        );
+
+        $inventory = $this->hu18ReadTicket($id);
+
+        $this->assertSame(10, $inventory['sold']);
+
+        $this->assertLessThanOrEqual(
+            $inventory['capacity'],
+            $inventory['sold']
+                + $inventory['reserved']
+        );
+
+        $reservations = $this->firestore
+            ->collection('events')
+            ->document($id)
+            ->collection('reservations')
+            ->documents();
+
+        if ($results[0]['httpStatus'] === 200) {
+            $this->assertSame(
+                12,
+                $inventory['capacity']
+            );
+
+            $this->assertSame(
+                0,
+                $inventory['reserved']
+            );
+
+            $this->assertSame(
+                0,
+                $reservations->size()
+            );
+
+            $this->assertCount(
+                1,
+                $this->hu18Audits($id)
+            );
+        } else {
+            $this->assertSame(
+                20,
+                $inventory['capacity']
+            );
+
+            $this->assertSame(
+                5,
+                $inventory['reserved']
+            );
+
+            $this->assertSame(
+                1,
+                $reservations->size()
+            );
+
+            $this->assertCount(
+                0,
+                $this->hu18Audits($id)
+            );
+        }
+    }
+
+    public function test_hu18_concurrent_deactivations_preserve_active_type(): void
+    {
+        $id = $this->hu18CreateTicket(
+            ['reserved' => 0],
+            'published'
+        );
+
+        $this->createAdminQueryTicketType(
+            $id,
+            'vip',
+            [
+                'status' => 'active',
+                'reserved' => 0,
+            ]
+        );
+
+        $results = $this->hu18RunTogether(
+            $id,
+            [
+                [
+                    'operation' => 'deactivate',
+                    'userId' => $this->sellerId,
+                    'typeId' => 'general',
+                ],
+                [
+                    'operation' => 'deactivate',
+                    'userId' => $this->sellerId,
+                    'typeId' => 'vip',
+                ],
+            ]
+        );
+
+        $codes = array_column(
+            $results,
+            'httpStatus'
+        );
+
+        sort($codes);
+
+        $this->assertSame(
+            [200, 409],
+            $codes,
+            json_encode($results)
+        );
+
+        $statuses = [
+            $this->hu18ReadTicket($id)['status'],
+            $this->hu18ReadTicket($id, 'vip')['status'],
+        ];
+
+        sort($statuses);
+
+        $this->assertSame(
+            ['active', 'inactive'],
+            $statuses
+        );
+
+        $this->assertSame(
+            'published',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertCount(
+            1,
+            $this->hu18Audits($id)
+        );
+    }
+
+    public function test_hu18_concurrent_identical_updates_create_one_audit(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        $operation = [
+            'operation' => 'increase',
+            'userId' => $this->sellerId,
+            'typeId' => 'general',
+        ];
+
+        $results = $this->hu18RunTogether(
+            $id,
+            [$operation, $operation]
+        );
+
+        $this->assertSame(
+            [200, 200],
+            array_column($results, 'httpStatus'),
+            json_encode($results)
+        );
+
+        $changes = array_map(
+            static fn (array $result): bool =>
+                $result['body']['changed'],
+            $results
+        );
+
+        sort($changes);
+
+        $this->assertSame(
+            [false, true],
+            $changes
+        );
+
+        $inventory = $this->hu18ReadTicket($id);
+
+        $this->assertSame(
+            200,
+            $inventory['capacity']
+        );
+
+        $this->assertSame(
+            10,
+            $inventory['sold']
+        );
+
+        $this->assertSame(
+            5,
+            $inventory['reserved']
+        );
+
+        $this->assertCount(
+            1,
+            $this->hu18Audits($id)
+        );
+    }
+
+    public function test_hu18_audit_conflict_rolls_back_update(): void
+    {
+        $id = $this->hu18CreateTicket();
+
+        $before = $this->hu18ReadTicket($id);
+
+        // Preparar una auditoria existente para provocar
+        // un conflicto real al ejecutar transaction->create.
+        $audit = $this->firestore
+            ->collection('audit_logs')
+            ->newDocument();
+
+        $this->documents[] = $audit;
+
+        $existingAudit = [
+            'action' => 'test_conflict',
+            'resourceType' => 'ticketTypes',
+            'resourceId' => $id . ':general',
+            'eventId' => $id,
+        ];
+
+        $audit->create($existingAudit);
+
+        $auditCollection = \Mockery::mock(
+            \Google\Cloud\Firestore\CollectionReference::class
+        );
+
+        $auditCollection
+            ->shouldReceive('newDocument')
+            ->once()
+            ->andReturn($audit);
+
+        // Las lecturas y transacciones se ejecutan
+        // sobre la instancia real del emulador.
+        $firestore = \Mockery::mock(
+            \Google\Cloud\Firestore\FirestoreClient::class
+        );
+
+        $firestore
+            ->shouldReceive('collection')
+            ->with('audit_logs')
+            ->once()
+            ->andReturn($auditCollection);
+
+        foreach (['users', 'events'] as $collection) {
+            $firestore
+                ->shouldReceive('collection')
+                ->with($collection)
+                ->once()
+                ->andReturn(
+                    $this->firestore
+                        ->collection($collection)
+                );
+        }
+
+        $firestore
+            ->shouldReceive('runTransaction')
+            ->once()
+            ->andReturnUsing(
+                function ($callback) {
+                    return $this->firestore
+                        ->runTransaction($callback);
+                }
+            );
+
+        $request = \Illuminate\Http\Request::create(
+            $this->hu18UpdateUrl($id),
+            'PATCH',
+            ['capacity' => 200]
+        );
+
+        $request->attributes->set(
+            'firebase_uid',
+            $this->sellerId
+        );
+
+        $request->attributes->set(
+            'firebase_role',
+            'seller'
+        );
+
+        $response = app(
+            \App\Http\Controllers\Api\SellerTicketTypeUpdateController::class
+        )->update(
+            $request,
+            $id,
+            'general',
+            $firestore
+        );
+
+        $this->assertSame(
+            500,
+            $response->getStatusCode()
+        );
+
+        // La actualizacion de capacidad debe revertirse.
+        $this->assertEquals(
+            $before,
+            $this->hu18ReadTicket($id)
+        );
+
+        // La auditoria original tampoco debe modificarse.
+        $this->assertEquals(
+            $existingAudit,
+            $audit->snapshot()->data()
+        );
+
+        $this->assertCount(
+            1,
+            $this->hu18Audits($id)
+        );
+    }
+
     protected function tearDown(): void
     {
         try {
