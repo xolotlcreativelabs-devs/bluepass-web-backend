@@ -151,6 +151,7 @@ class DashboardReportService
                 'draft' => 0,
                 'published' => 0,
                 'unpublished' => 0,
+                'cancelled' => 0,
                 'unknown' => 0,
             ],
             'publishedByPeriod' => [
@@ -225,6 +226,7 @@ class DashboardReportService
                 'draft',
                 'published',
                 'unpublished',
+                'cancelled',
             ], true)) {
                 $status = 'unknown';
             }

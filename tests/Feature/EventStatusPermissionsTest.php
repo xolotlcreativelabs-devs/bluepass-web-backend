@@ -272,6 +272,10 @@ class EventStatusPermissionsTest extends TestCase
                 'sellerId' => 'otro-vendedor',
                 'status' => $currentStatus,
                 'name' => 'Evento de otro vendedor',
+                'description' => 'Descripción completa del evento.',
+                'category' => 'Música',
+                'venue' => 'Auditorio de prueba',
+                'imageUrl' => 'https://example.com/event-cover.png',
                 'timezone' => 'America/Mexico_City',
                 'date' => new Timestamp(
                     new DateTimeImmutable(
@@ -317,6 +321,53 @@ class EventStatusPermissionsTest extends TestCase
         $transaction = Mockery::mock(
             Transaction::class
         );
+
+        if ($canUpdate && $requestedStatus === 'published') {
+            $ticketTypes = Mockery::mock(
+                CollectionReference::class
+            );
+
+            $query = Mockery::mock(
+                \Google\Cloud\Firestore\Query::class
+            );
+
+            $ticketSnapshot = Mockery::mock(
+                DocumentSnapshot::class
+            );
+
+            $ticketSnapshot->shouldReceive('exists')
+                ->once()
+                ->andReturn(true);
+
+            $ticketSnapshot->shouldReceive('data')
+                ->once()
+                ->andReturn([
+                    'status' => 'active',
+                    'capacity' => 100,
+                    'sold' => 0,
+                    'reserved' => 0,
+                ]);
+
+            $eventDocument->shouldReceive('collection')
+                ->once()
+                ->with('ticketTypes')
+                ->andReturn($ticketTypes);
+
+            $ticketTypes->shouldReceive('where')
+                ->once()
+                ->with('status', '=', 'active')
+                ->andReturn($query);
+
+            $transaction->shouldReceive('runQuery')
+                ->once()
+                ->with($query)
+                ->andReturn(
+                    new \Google\Cloud\Firestore\QuerySnapshot(
+                        $query,
+                        [$ticketSnapshot]
+                    )
+                );
+        }
 
         $transaction->shouldReceive('snapshot')
             ->once()

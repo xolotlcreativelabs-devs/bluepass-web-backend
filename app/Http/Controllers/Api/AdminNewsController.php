@@ -20,7 +20,7 @@ class AdminNewsController extends Controller
     private const STATUSES = [
         'draft',
         'published',
-        'unpublished',
+        'unpublished', 'archived',
     ];
 
     private const MIME_TYPES = [
@@ -44,7 +44,7 @@ class AdminNewsController extends Controller
 
         $validator = Validator::make($request->query(), [
             'search' => 'nullable|string|max:180',
-            'status' => 'nullable|in:all,draft,published,unpublished',
+            'status' => 'nullable|in:all,draft,published,unpublished,archived',
             'authorId' => 'nullable|string|max:128',
             'category' => 'nullable|string|min:2|max:80',
             'page' => 'sometimes|integer|min:1|max:1000000',
@@ -85,7 +85,7 @@ class AdminNewsController extends Controller
                 'total' => 0,
                 'draft' => 0,
                 'published' => 0,
-                'unpublished' => 0,
+                'unpublished' => 0, 'archived' => 0,
             ];
 
             foreach ($documents as $document) {

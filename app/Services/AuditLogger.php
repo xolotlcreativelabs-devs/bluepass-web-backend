@@ -35,7 +35,7 @@ class AuditLogger
             'created',
             'updated',
             'published',
-            'unpublished',
+            'unpublished', 'archived', 'cancelled',
             'hidden',
             'revoked',
         ], true)) {
@@ -49,6 +49,30 @@ class AuditLogger
                 $actorRole,
                 ['seller', 'admin'],
                 true
+            )
+        ) {
+            return null;
+        }
+
+        // Cancelar eventos es una operacion administrativa.
+        if (
+            $action === 'cancelled' &&
+            (
+                $resourceType !== 'events' ||
+                $actorRole !== 'admin' ||
+                $changedFields !== ['status']
+            )
+        ) {
+            return null;
+        }
+
+        // Archivar noticias es una operacion administrativa.
+        if (
+            $action === 'archived' &&
+            (
+                $resourceType !== 'news' ||
+                $actorRole !== 'admin' ||
+                $changedFields !== ['status']
             )
         ) {
             return null;

@@ -1,0 +1,2257 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Services\AuditLogger;
+use DateTimeImmutable;
+use Google\Cloud\Core\Timestamp;
+use Google\Cloud\Firestore\FirestoreClient;
+use Kreait\Firebase\Auth\UserRecord;
+use Kreait\Firebase\Contract\Auth;
+use Lcobucci\JWT\Token\DataSet;
+use Lcobucci\JWT\UnencryptedToken;
+use Mockery;
+use Tests\TestCase;
+
+class PrivateModerationIntegrationTest extends TestCase
+{
+    private ?FirestoreClient $firestore = null;
+
+    private array $documents = [];
+
+    private array $resources = [];
+
+    private string $prefix;
+
+    private string $adminId;
+
+    private string $sellerId;
+
+    private string $otherSellerId;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Impedir cualquier escritura en Firebase real.
+        $this->assertSame('testing', app()->environment());
+
+        $this->assertSame(
+            '127.0.0.1:8080',
+            getenv('FIRESTORE_EMULATOR_HOST')
+        );
+
+        $this->assertSame(
+            'demo-bluepass-hu04',
+            getenv('GOOGLE_CLOUD_PROJECT')
+        );
+
+        $db = app(FirestoreClient::class);
+
+        $this->assertSame(
+            'projects/demo-bluepass-hu04/databases/(default)/documents/events',
+            $db->collection('events')->name()
+        );
+
+        $this->firestore = $db;
+
+        $this->prefix = 'hu17-moderation-' .
+            bin2hex(random_bytes(8));
+
+        $this->app->instance(
+            Auth::class,
+            Mockery::mock(Auth::class)
+        );
+
+        $this->adminId = $this->createUser('admin');
+
+        $this->sellerId = $this->createUser('seller');
+
+        $this->otherSellerId = $this->createUser('seller');
+    }
+
+    private function seedDocument(
+        string $collection,
+        string $id,
+        array $data
+    ): void {
+        $reference = $this->firestore
+            ->collection($collection)
+            ->document($id);
+
+        $this->documents[] = $reference;
+
+        $reference->create($data);
+    }
+
+    private function createUser(
+        string $role,
+        string $status = 'active'
+    ): string {
+        $id = $this->prefix . '-user-' .
+            bin2hex(random_bytes(5));
+
+        $this->seedDocument('users', $id, [
+            'name' => 'Usuario HU17',
+            'email' => $id . '@example.com',
+            'authSubject' => $id,
+            'role' => $role,
+            'status' => $status,
+        ]);
+
+        return $id;
+    }
+
+    private function createEvent(
+        string $status = 'draft',
+        ?string $sellerId = null,
+        array $extra = []
+    ): string {
+        $id = $this->prefix . '-event-' .
+            bin2hex(random_bytes(5));
+
+        $now = new DateTimeImmutable();
+
+        $this->resources[$id] = 'events';
+
+        $this->seedDocument('events', $id, array_merge([
+            'sellerId' => $sellerId ?? $this->sellerId,
+            'name' => 'Evento ' . $this->prefix,
+            'description' => 'Evento de moderación HU17.',
+            'category' => 'Música',
+            'venue' => 'Auditorio de prueba',
+            'timezone' => 'America/Mexico_City',
+            'status' => $status,
+            'visibility' => 'public',
+            'isPrivate' => false,
+            'imageUrl' => 'https://example.com/event-cover.png',
+            'date' => new Timestamp(
+                $now->modify('+10 days')
+            ),
+            'endAt' => new Timestamp(
+                $now->modify('+10 days +4 hours')
+            ),
+            'createdAt' => new Timestamp($now),
+            'updatedAt' => new Timestamp($now),
+        ], $extra));
+
+        return $id;
+    }
+
+    private function createPublicationTicketType(
+        string $eventId,
+        array $extra = []
+    ): void {
+        $reference = $this->firestore
+            ->collection('events')
+            ->document($eventId)
+            ->collection('ticketTypes')
+            ->document('publication-general');
+
+        $this->documents[] = $reference;
+
+        $reference->create(array_merge([
+            'name' => 'General',
+            'description' => 'Entrada general.',
+            'status' => 'active',
+            'capacity' => 100,
+            'sold' => 0,
+            'reserved' => 0,
+            'price' => 50000,
+            'currency' => 'MXN',
+        ], $extra));
+    }
+
+    private function createNews(
+        string $status = 'draft'
+    ): string {
+        $id = $this->prefix . '-news-' .
+            bin2hex(random_bytes(5));
+
+        $now = new Timestamp(new DateTimeImmutable());
+
+        $this->resources[$id] = 'news';
+
+        $this->seedDocument('news', $id, [
+            'authorId' => $this->adminId,
+            'title' => 'Noticia ' . $this->prefix,
+            'content' => 'Contenido de prueba HU17.',
+            'summary' => 'Resumen de prueba.',
+            'category' => 'Música',
+            'status' => $status,
+            'imageUrl' => null,
+            'imagePath' => null,
+            'imageMimeType' => null,
+            'createdAt' => $now,
+            'updatedAt' => $now,
+            'publishedAt' => $status === 'draft'
+                ? null
+                : $now,
+        ]);
+
+        return $id;
+    }
+
+    private function authenticate(string $uid): void
+    {
+        $token = Mockery::mock(
+            UnencryptedToken::class
+        );
+
+        $token->shouldReceive('claims')
+            ->andReturn(new DataSet([
+                'sub' => $uid,
+            ], ''));
+
+        $user = UserRecord::fromResponseData([
+            'localId' => $uid,
+            'email' => $uid . '@example.com',
+            'emailVerified' => true,
+            'disabled' => false,
+            'createdAt' => '2026-12-01T12:00:00Z',
+        ]);
+
+        $auth = Mockery::mock(Auth::class);
+
+        $auth->shouldReceive('verifyIdToken')
+            ->with('hu17-moderation-token', true)
+            ->andReturn($token);
+
+        $auth->shouldReceive('getUser')
+            ->with($uid)
+            ->andReturn($user);
+
+        $this->app->instance(Auth::class, $auth);
+
+        $this->withToken('hu17-moderation-token');
+    }
+
+    private function read(
+        string $collection,
+        string $id
+    ): array {
+        $snapshot = $this->firestore
+            ->collection($collection)
+            ->document($id)
+            ->snapshot();
+
+        $this->assertTrue($snapshot->exists());
+
+        return $snapshot->data();
+    }
+
+    private function readAudits(string $id): array
+    {
+        $audits = [];
+
+        foreach (
+            $this->firestore
+                ->collection('audit_logs')
+                ->where('resourceId', '=', $id)
+                ->documents() as $document
+        ) {
+            $audits[] = $document->data();
+        }
+
+        return $audits;
+    }
+
+    private function assertAudit(
+        string $id,
+        string $resource,
+        string $action,
+        string $actorId,
+        string $actorRole = 'admin'
+    ): void {
+        $matching = array_values(array_filter(
+            $this->readAudits($id),
+            fn ($audit) =>
+                ($audit['action'] ?? null) === $action &&
+                ($audit['resourceType'] ?? null) === $resource
+        ));
+
+        $this->assertCount(1, $matching);
+
+        $audit = $matching[0];
+
+        $this->assertSame(
+            $id,
+            $audit['resourceId']
+        );
+
+        $this->assertSame(
+            $actorId,
+            $audit['actorId']
+        );
+
+        $this->assertSame(
+            $actorRole,
+            $audit['actorRole']
+        );
+
+        $this->assertSame(
+            ['status'],
+            $audit['changedFields']
+        );
+
+        $this->assertSame(
+            'success',
+            $audit['result']
+        );
+
+        $this->assertSame(
+            1,
+            $audit['schemaVersion']
+        );
+
+        $this->assertInstanceOf(
+            Timestamp::class,
+            $audit['createdAt']
+        );
+    }
+
+    // ACTIVIDAD 2: MODERACIÓN DE EVENTOS.
+
+    public function test_admin_can_publish_another_sellers_event(): void
+    {
+        $id = $this->createEvent(
+            'draft',
+            $this->otherSellerId
+        );
+
+        $this->createPublicationTicketType($id);
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'published']
+        )
+            ->assertOk()
+            ->assertJsonPath(
+                'event.status',
+                'published'
+            );
+
+        $stored = $this->read('events', $id);
+
+        $this->assertSame(
+            'published',
+            $stored['status']
+        );
+
+        $this->assertSame(
+            $this->otherSellerId,
+            $stored['sellerId']
+        );
+
+        $this->assertAudit(
+            $id,
+            'events',
+            'published',
+            $this->adminId
+        );
+
+        $this->getJson('/api/events/' . $id)
+            ->assertOk();
+    }
+
+    public function test_admin_can_unpublish_another_sellers_event(): void
+    {
+        $id = $this->createEvent(
+            'published',
+            $this->otherSellerId
+        );
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'unpublished']
+        )->assertOk();
+
+        $stored = $this->read('events', $id);
+
+        $this->assertSame(
+            'unpublished',
+            $stored['status']
+        );
+
+        $this->assertSame(
+            $this->otherSellerId,
+            $stored['sellerId']
+        );
+
+        $this->assertAudit(
+            $id,
+            'events',
+            'unpublished',
+            $this->adminId
+        );
+
+        $this->getJson('/api/events/' . $id)
+            ->assertStatus(404);
+
+        $this->getJson('/api/admin/events/' . $id)
+            ->assertOk()
+            ->assertJsonPath(
+                'event.status',
+                'unpublished'
+            );
+    }
+
+    public function test_admin_can_republish_event(): void
+    {
+        $id = $this->createEvent('unpublished');
+
+        $this->createPublicationTicketType($id);
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'published']
+        )->assertOk();
+
+        $this->assertSame(
+            'published',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertAudit(
+            $id,
+            'events',
+            'published',
+            $this->adminId
+        );
+    }
+
+    public function test_cancelled_event_cannot_be_republished(): void
+    {
+        $id = $this->createEvent('cancelled');
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'published']
+        )->assertStatus(422);
+
+        $this->assertSame(
+            'cancelled',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertCount(
+            0,
+            $this->readAudits($id)
+        );
+    }
+
+    public function test_invalid_transition_preserves_event(): void
+    {
+        $id = $this->createEvent('draft');
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'unpublished']
+        )->assertStatus(422);
+
+        $this->assertSame(
+            'draft',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertCount(
+            0,
+            $this->readAudits($id)
+        );
+    }
+
+    public function test_repeated_status_does_not_create_audit(): void
+    {
+        $id = $this->createEvent('published');
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'published']
+        )->assertStatus(409);
+
+        $this->assertCount(
+            0,
+            $this->readAudits($id)
+        );
+    }
+
+    public function test_seller_cannot_moderate_another_sellers_event(): void
+    {
+        $id = $this->createEvent(
+            'published',
+            $this->otherSellerId
+        );
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'unpublished']
+        )->assertStatus(403);
+
+        $this->assertSame(
+            'published',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertCount(
+            0,
+            $this->readAudits($id)
+        );
+    }
+
+    public function test_seller_can_publish_own_event(): void
+    {
+        $id = $this->createEvent('draft');
+
+        $this->createPublicationTicketType($id);
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'published']
+        )->assertOk();
+
+        $this->assertAudit(
+            $id,
+            'events',
+            'published',
+            $this->sellerId,
+            'seller'
+        );
+    }
+
+    public function test_customer_cannot_moderate_event(): void
+    {
+        $id = $this->createEvent('published');
+
+        $this->authenticate(
+            $this->createUser('customer')
+        );
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'unpublished']
+        )->assertStatus(403);
+
+        $this->assertSame(
+            'published',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertCount(
+            0,
+            $this->readAudits($id)
+        );
+    }
+
+    public function test_staff_cannot_moderate_event(): void
+    {
+        $id = $this->createEvent('published');
+
+        $this->authenticate(
+            $this->createUser('staff')
+        );
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'unpublished']
+        )->assertStatus(403);
+
+        $this->assertSame(
+            'published',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertCount(
+            0,
+            $this->readAudits($id)
+        );
+    }
+
+    public function test_suspended_admin_cannot_moderate_event(): void
+    {
+        $id = $this->createEvent('published');
+
+        $this->authenticate(
+            $this->createUser(
+                'admin',
+                'suspended'
+            )
+        );
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'unpublished']
+        )->assertStatus(403);
+
+        $this->assertSame(
+            'published',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertCount(
+            0,
+            $this->readAudits($id)
+        );
+    }
+
+    public function test_failed_audit_prevents_event_status_change(): void
+    {
+        $id = $this->createEvent('published');
+
+        $this->authenticate($this->adminId);
+
+        $logger = Mockery::mock(AuditLogger::class);
+
+        $logger->shouldReceive('prepare')
+            ->once()
+            ->andReturn(null);
+
+        $this->app->instance(
+            AuditLogger::class,
+            $logger
+        );
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'unpublished']
+        )->assertStatus(500);
+
+        $this->assertSame(
+            'published',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertCount(
+            0,
+            $this->readAudits($id)
+        );
+    }
+
+    // ACTIVIDAD 3: NOTICIAS PRIVADAS.
+
+    public function test_admin_can_list_and_consult_draft_news(): void
+    {
+        $id = $this->createNews('draft');
+
+        $this->authenticate($this->adminId);
+
+        $query = http_build_query([
+            'authorId' => $this->adminId,
+            'status' => 'draft',
+        ]);
+
+        $this->getJson('/api/admin/news?' . $query)
+            ->assertOk()
+            ->assertJsonPath('pagination.total', 1)
+            ->assertJsonPath('news.0.id', $id)
+            ->assertJsonPath('news.0.status', 'draft');
+
+        $this->getJson('/api/admin/news/' . $id)
+            ->assertOk()
+            ->assertJsonPath('news.status', 'draft');
+
+        $this->getJson('/api/news/' . $id)
+            ->assertStatus(404);
+    }
+
+    public function test_admin_can_list_unpublished_news(): void
+    {
+        $id = $this->createNews('unpublished');
+
+        $this->createNews('draft');
+
+        $this->createNews('published');
+
+        $this->authenticate($this->adminId);
+
+        $query = http_build_query([
+            'authorId' => $this->adminId,
+            'status' => 'unpublished',
+        ]);
+
+        $this->getJson('/api/admin/news?' . $query)
+            ->assertOk()
+            ->assertJsonPath('pagination.total', 1)
+            ->assertJsonPath('news.0.id', $id)
+            ->assertJsonPath(
+                'news.0.status',
+                'unpublished'
+            );
+
+        $this->getJson('/api/admin/news/' . $id)
+            ->assertOk()
+            ->assertJsonPath(
+                'news.status',
+                'unpublished'
+            );
+
+        $this->getJson('/api/news/' . $id)
+            ->assertStatus(404);
+    }
+
+    public function test_admin_can_unpublish_news_and_preserve_content(): void
+    {
+        $id = $this->createNews('published');
+
+        $before = $this->read('news', $id);
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/news/' . $id . '/status',
+            ['status' => 'unpublished']
+        )->assertOk();
+
+        $after = $this->read('news', $id);
+
+        $this->assertSame(
+            'unpublished',
+            $after['status']
+        );
+
+        foreach ([
+            'title',
+            'content',
+            'category',
+            'authorId',
+        ] as $field) {
+            $this->assertSame(
+                $before[$field],
+                $after[$field]
+            );
+        }
+
+        $this->assertEquals(
+            $before['publishedAt'],
+            $after['publishedAt']
+        );
+
+        $this->assertAudit(
+            $id,
+            'news',
+            'unpublished',
+            $this->adminId
+        );
+
+        $this->getJson('/api/news/' . $id)
+            ->assertStatus(404);
+
+        $this->getJson('/api/admin/news/' . $id)
+            ->assertOk()
+            ->assertJsonPath(
+                'news.status',
+                'unpublished'
+            );
+    }
+
+    public function test_republishing_news_preserves_original_date(): void
+    {
+        $id = $this->createNews('unpublished');
+
+        $before = $this->read('news', $id);
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/news/' . $id . '/status',
+            ['status' => 'published']
+        )->assertOk();
+
+        $after = $this->read('news', $id);
+
+        $this->assertSame(
+            'published',
+            $after['status']
+        );
+
+        $this->assertEquals(
+            $before['publishedAt'],
+            $after['publishedAt']
+        );
+
+        $this->assertAudit(
+            $id,
+            'news',
+            'published',
+            $this->adminId
+        );
+
+        $this->getJson('/api/news/' . $id)
+            ->assertOk();
+    }
+
+    public function test_public_news_list_excludes_private_states(): void
+    {
+        $draft = $this->createNews('draft');
+
+        $unpublished = $this->createNews('unpublished');
+
+        $published = $this->createNews('published');
+
+        $response = $this->getJson('/api/news')
+            ->assertOk();
+
+        $ids = array_column(
+            $response->json('news'),
+            'id'
+        );
+
+        $this->assertNotContains($draft, $ids);
+
+        $this->assertNotContains($unpublished, $ids);
+
+        foreach ($response->json('news') as $news) {
+            $this->assertSame(
+                'published',
+                $news['status']
+            );
+        }
+
+        $this->getJson('/api/news/' . $published)
+            ->assertOk();
+
+        $this->getJson('/api/news/' . $draft)
+            ->assertStatus(404);
+
+        $this->getJson('/api/news/' . $unpublished)
+            ->assertStatus(404);
+    }
+
+    public function test_seller_cannot_access_or_unpublish_private_news(): void
+    {
+        $id = $this->createNews('published');
+
+        $this->authenticate($this->sellerId);
+
+        $this->getJson('/api/admin/news')
+            ->assertStatus(403);
+
+        $this->getJson('/api/admin/news/' . $id)
+            ->assertStatus(403);
+
+        $this->patchJson(
+            '/api/news/' . $id . '/status',
+            ['status' => 'unpublished']
+        )->assertStatus(403);
+
+        $this->assertSame(
+            'published',
+            $this->read('news', $id)['status']
+        );
+
+        $this->assertCount(
+            0,
+            $this->readAudits($id)
+        );
+    }
+
+    public function test_customer_cannot_access_private_news(): void
+    {
+        $id = $this->createNews('unpublished');
+
+        $this->authenticate(
+            $this->createUser('customer')
+        );
+
+        $this->getJson('/api/admin/news')
+            ->assertStatus(403);
+
+        $this->getJson('/api/admin/news/' . $id)
+            ->assertStatus(403);
+
+        $this->getJson('/api/news/' . $id)
+            ->assertStatus(404);
+    }
+
+    public function test_guest_cannot_access_private_news(): void
+    {
+        $id = $this->createNews('draft');
+
+        $this->getJson('/api/admin/news')
+            ->assertStatus(401);
+
+        $this->getJson('/api/admin/news/' . $id)
+            ->assertStatus(401);
+
+        $this->getJson('/api/news/' . $id)
+            ->assertStatus(404);
+    }
+
+    public function test_failed_audit_prevents_news_status_change(): void
+    {
+        $id = $this->createNews('published');
+
+        $this->authenticate($this->adminId);
+
+        $logger = Mockery::mock(AuditLogger::class);
+
+        $logger->shouldReceive('prepare')
+            ->once()
+            ->andReturn(null);
+
+        $this->app->instance(
+            AuditLogger::class,
+            $logger
+        );
+
+        $this->patchJson(
+            '/api/news/' . $id . '/status',
+            ['status' => 'unpublished']
+        )->assertStatus(500);
+
+        $this->assertSame(
+            'published',
+            $this->read('news', $id)['status']
+        );
+
+        $this->assertCount(
+            0,
+            $this->readAudits($id)
+        );
+    }
+
+    public function test_admin_can_archive_published_news(): void
+    {
+        $id = $this->createNews('published');
+
+        $before = $this->read('news', $id);
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/news/' . $id . '/status',
+            ['status' => 'archived']
+        )
+            ->assertOk()
+            ->assertJsonPath('news.status', 'archived');
+
+        $after = $this->read('news', $id);
+
+        $this->assertSame('archived', $after['status']);
+
+        foreach ([
+            'title',
+            'content',
+            'summary',
+            'category',
+            'authorId',
+            'imagePath',
+            'imageMimeType',
+            'imageUrl',
+        ] as $field) {
+            $this->assertSame(
+                $before[$field],
+                $after[$field]
+            );
+        }
+
+        $this->assertEquals(
+            $before['publishedAt'],
+            $after['publishedAt']
+        );
+
+        $this->assertAudit(
+            $id,
+            'news',
+            'archived',
+            $this->adminId
+        );
+    }
+
+    public function test_admin_can_filter_archived_news(): void
+    {
+        $id = $this->createNews('archived');
+
+        $this->createNews('draft');
+        $this->createNews('unpublished');
+        $this->createNews('published');
+
+        $this->authenticate($this->adminId);
+
+        $query = http_build_query([
+            'authorId' => $this->adminId,
+            'status' => 'archived',
+        ]);
+
+        $this->getJson('/api/admin/news?' . $query)
+            ->assertOk()
+            ->assertJsonPath('pagination.total', 1)
+            ->assertJsonPath('news.0.id', $id)
+            ->assertJsonPath('news.0.status', 'archived')
+            ->assertJsonStructure([
+                'summary' => ['archived'],
+            ]);
+
+        $this->getJson('/api/admin/news/' . $id)
+            ->assertOk()
+            ->assertJsonPath('news.status', 'archived');
+    }
+
+    public function test_archived_news_is_excluded_from_public_queries(): void
+    {
+        $id = $this->createNews('archived');
+
+        $this->getJson('/api/news/' . $id)
+            ->assertStatus(404);
+
+        $this->getJson('/api/news/' . $id . '/images/cover')
+            ->assertStatus(404);
+
+        $response = $this->getJson('/api/news')
+            ->assertOk();
+
+        $this->assertNotContains(
+            $id,
+            array_column($response->json('news'), 'id')
+        );
+    }
+
+    public function test_admin_can_republish_archived_news(): void
+    {
+        $id = $this->createNews('archived');
+
+        $before = $this->read('news', $id);
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/news/' . $id . '/status',
+            ['status' => 'published']
+        )->assertOk();
+
+        $after = $this->read('news', $id);
+
+        $this->assertSame(
+            'published',
+            $after['status']
+        );
+
+        $this->assertEquals(
+            $before['publishedAt'],
+            $after['publishedAt']
+        );
+
+        $this->assertAudit(
+            $id,
+            'news',
+            'published',
+            $this->adminId
+        );
+
+        $this->getJson('/api/news/' . $id)
+            ->assertOk();
+    }
+
+    public function test_admin_can_archive_legacy_unpublished_news(): void
+    {
+        $id = $this->createNews('unpublished');
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/news/' . $id . '/status',
+            ['status' => 'archived']
+        )->assertOk();
+
+        $this->assertSame(
+            'archived',
+            $this->read('news', $id)['status']
+        );
+
+        $this->assertAudit(
+            $id,
+            'news',
+            'archived',
+            $this->adminId
+        );
+    }
+
+    public function test_draft_cannot_be_archived_directly(): void
+    {
+        $id = $this->createNews('draft');
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/news/' . $id . '/status',
+            ['status' => 'archived']
+        )->assertStatus(422);
+
+        $this->assertSame(
+            'draft',
+            $this->read('news', $id)['status']
+        );
+
+        $this->assertCount(
+            0,
+            $this->readAudits($id)
+        );
+    }
+
+    public function test_seller_cannot_archive_news(): void
+    {
+        $id = $this->createNews('published');
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            '/api/news/' . $id . '/status',
+            ['status' => 'archived']
+        )->assertStatus(403);
+
+        $this->assertSame(
+            'published',
+            $this->read('news', $id)['status']
+        );
+
+        $this->assertCount(
+            0,
+            $this->readAudits($id)
+        );
+    }
+
+    public function test_repeated_archive_does_not_create_audit(): void
+    {
+        $id = $this->createNews('archived');
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/news/' . $id . '/status',
+            ['status' => 'archived']
+        )->assertStatus(409);
+
+        $this->assertCount(
+            0,
+            $this->readAudits($id)
+        );
+    }
+
+    public function test_archive_audit_requires_admin_and_news(): void
+    {
+        $logger = new AuditLogger();
+
+        $this->assertNull($logger->prepare(
+            'archived',
+            'news',
+            'news-test',
+            $this->sellerId,
+            'seller',
+            ['status']
+        ));
+
+        $this->assertNull($logger->prepare(
+            'archived',
+            'events',
+            'event-test',
+            $this->adminId,
+            'admin',
+            ['status']
+        ));
+
+        $this->assertNull($logger->prepare(
+            'archived',
+            'news',
+            'news-test',
+            $this->adminId,
+            'admin',
+            ['title']
+        ));
+
+        $this->assertIsArray($logger->prepare(
+            'archived',
+            'news',
+            'news-test',
+            $this->adminId,
+            'admin',
+            ['status']
+        ));
+    }
+
+    public function test_failed_archive_audit_preserves_news(): void
+    {
+        $id = $this->createNews('published');
+
+        $this->authenticate($this->adminId);
+
+        $logger = Mockery::mock(AuditLogger::class);
+
+        $logger->shouldReceive('prepare')
+            ->once()
+            ->andReturn(null);
+
+        $this->app->instance(
+            AuditLogger::class,
+            $logger
+        );
+
+        $this->patchJson(
+            '/api/news/' . $id . '/status',
+            ['status' => 'archived']
+        )->assertStatus(500);
+
+        $this->assertSame(
+            'published',
+            $this->read('news', $id)['status']
+        );
+
+        $this->assertCount(
+            0,
+            $this->readAudits($id)
+        );
+    }
+
+    public function test_admin_can_download_archived_news_cover(): void
+    {
+        $id = $this->createNews('published');
+
+        $path = 'news/' . $id . '/cover/test-cover.png';
+
+        $this->firestore
+            ->collection('news')
+            ->document($id)
+            ->update([
+                [
+                    'path' => 'imagePath',
+                    'value' => $path,
+                ],
+                [
+                    'path' => 'imageMimeType',
+                    'value' => 'image/png',
+                ],
+                [
+                    'path' => 'imageUrl',
+                    'value' => '/api/news/' . $id . '/images/cover',
+                ],
+            ]);
+
+        $contents = 'archived-cover-test-content';
+
+        $object = Mockery::mock(
+            \Google\Cloud\Storage\StorageObject::class
+        );
+
+        $object->shouldReceive('exists')
+            ->once()
+            ->andReturn(true);
+
+        $object->shouldReceive('downloadAsString')
+            ->once()
+            ->andReturn($contents);
+
+        $bucket = Mockery::mock(
+            \Google\Cloud\Storage\Bucket::class
+        );
+
+        $bucket->shouldReceive('object')
+            ->once()
+            ->with($path)
+            ->andReturn($object);
+
+        $storage = Mockery::mock(
+            \Kreait\Firebase\Contract\Storage::class
+        );
+
+        $storage->shouldReceive('getBucket')
+            ->once()
+            ->andReturn($bucket);
+
+        $this->app->instance(
+            \Kreait\Firebase\Contract\Storage::class,
+            $storage
+        );
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/news/' . $id . '/status',
+            ['status' => 'archived']
+        )->assertOk();
+
+        $stored = $this->read('news', $id);
+
+        $this->assertSame(
+            $path,
+            $stored['imagePath']
+        );
+
+        $this->assertSame(
+            'image/png',
+            $stored['imageMimeType']
+        );
+
+        $url = '/api/admin/news/' . $id . '/images/cover';
+
+        $this->getJson('/api/admin/news/' . $id)
+            ->assertOk()
+            ->assertJsonPath('news.status', 'archived')
+            ->assertJsonPath('news.imageUrl', $url);
+
+        $response = $this->get($url)
+            ->assertOk()
+            ->assertHeader('Content-Type', 'image/png');
+
+        $this->assertSame(
+            $contents,
+            $response->getContent()
+        );
+
+        $this->assertStringContainsString(
+            'private',
+            $response->headers->get('Cache-Control')
+        );
+
+        $this->assertStringContainsString(
+            'no-store',
+            $response->headers->get('Cache-Control')
+        );
+
+        $this->getJson(
+            '/api/news/' . $id . '/images/cover'
+        )->assertStatus(404);
+    }
+
+    public function test_seller_cannot_download_archived_news_cover(): void
+    {
+        $id = $this->createNews('archived');
+
+        $this->firestore
+            ->collection('news')
+            ->document($id)
+            ->update([
+                [
+                    'path' => 'imagePath',
+                    'value' => 'news/' . $id . '/cover/test.png',
+                ],
+                [
+                    'path' => 'imageMimeType',
+                    'value' => 'image/png',
+                ],
+            ]);
+
+        $storage = Mockery::mock(
+            \Kreait\Firebase\Contract\Storage::class
+        );
+
+        $storage->shouldNotReceive('getBucket');
+
+        $this->app->instance(
+            \Kreait\Firebase\Contract\Storage::class,
+            $storage
+        );
+
+        $this->authenticate($this->sellerId);
+
+        $this->getJson(
+            '/api/admin/news/' . $id . '/images/cover'
+        )->assertStatus(403);
+    }
+
+    public function test_guest_cannot_download_archived_news_cover(): void
+    {
+        $id = $this->createNews('archived');
+
+        $storage = Mockery::mock(
+            \Kreait\Firebase\Contract\Storage::class
+        );
+
+        $storage->shouldNotReceive('getBucket');
+
+        $this->app->instance(
+            \Kreait\Firebase\Contract\Storage::class,
+            $storage
+        );
+
+        $this->getJson(
+            '/api/admin/news/' . $id . '/images/cover'
+        )->assertStatus(401);
+    }
+
+    public function test_admin_can_cancel_published_event(): void
+    {
+        $id = $this->createEvent(
+            'published',
+            $this->otherSellerId
+        );
+
+        $before = $this->read('events', $id);
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'cancelled']
+        )
+            ->assertOk()
+            ->assertJsonPath('event.status', 'cancelled');
+
+        $after = $this->read('events', $id);
+
+        $this->assertSame('cancelled', $after['status']);
+
+        foreach ([
+            'sellerId',
+            'name',
+            'description',
+            'category',
+            'venue',
+            'timezone',
+            'imageUrl',
+        ] as $field) {
+            $this->assertSame(
+                $before[$field],
+                $after[$field]
+            );
+        }
+
+        $this->assertEquals(
+            $before['date'],
+            $after['date']
+        );
+
+        $this->assertEquals(
+            $before['endAt'],
+            $after['endAt']
+        );
+
+        $this->assertAudit(
+            $id,
+            'events',
+            'cancelled',
+            $this->adminId
+        );
+
+        $this->getJson('/api/events/' . $id)
+            ->assertStatus(404);
+
+        $this->getJson('/api/admin/events/' . $id)
+            ->assertOk()
+            ->assertJsonPath(
+                'event.status',
+                'cancelled'
+            );
+    }
+
+    public function test_seller_cannot_cancel_own_event(): void
+    {
+        $id = $this->createEvent('published');
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'cancelled']
+        )->assertStatus(403);
+
+        $this->assertSame(
+            'published',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertCount(
+            0,
+            $this->readAudits($id)
+        );
+    }
+
+    public function test_seller_cannot_cancel_another_event(): void
+    {
+        $id = $this->createEvent(
+            'published',
+            $this->otherSellerId
+        );
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'cancelled']
+        )->assertStatus(403);
+
+        $this->assertSame(
+            'published',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertCount(
+            0,
+            $this->readAudits($id)
+        );
+    }
+
+    public function test_customer_cannot_cancel_event(): void
+    {
+        $id = $this->createEvent('published');
+
+        $this->authenticate(
+            $this->createUser('customer')
+        );
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'cancelled']
+        )->assertStatus(403);
+
+        $this->assertSame(
+            'published',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertCount(
+            0,
+            $this->readAudits($id)
+        );
+    }
+
+    public function test_draft_event_cannot_be_cancelled(): void
+    {
+        $id = $this->createEvent('draft');
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'cancelled']
+        )->assertStatus(422);
+
+        $this->assertSame(
+            'draft',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertCount(
+            0,
+            $this->readAudits($id)
+        );
+    }
+
+    public function test_unpublished_event_cannot_be_cancelled_directly(): void
+    {
+        $id = $this->createEvent('unpublished');
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'cancelled']
+        )->assertStatus(422);
+
+        $this->assertSame(
+            'unpublished',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertCount(
+            0,
+            $this->readAudits($id)
+        );
+    }
+
+    public function test_repeated_cancellation_does_not_duplicate_audit(): void
+    {
+        $id = $this->createEvent('published');
+
+        $this->authenticate($this->adminId);
+
+        $url = '/api/events/' . $id . '/status';
+
+        $this->patchJson(
+            $url,
+            ['status' => 'cancelled']
+        )->assertOk();
+
+        $this->patchJson(
+            $url,
+            ['status' => 'cancelled']
+        )->assertStatus(409);
+
+        $this->assertCount(
+            1,
+            $this->readAudits($id)
+        );
+
+        $this->assertAudit(
+            $id,
+            'events',
+            'cancelled',
+            $this->adminId
+        );
+    }
+
+    public function test_cancelled_event_cannot_be_unpublished(): void
+    {
+        $id = $this->createEvent('cancelled');
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'unpublished']
+        )->assertStatus(422);
+
+        $this->assertSame(
+            'cancelled',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertCount(
+            0,
+            $this->readAudits($id)
+        );
+    }
+
+    public function test_failed_cancellation_audit_preserves_event(): void
+    {
+        $id = $this->createEvent('published');
+
+        $this->authenticate($this->adminId);
+
+        $logger = Mockery::mock(AuditLogger::class);
+
+        $logger->shouldReceive('prepare')
+            ->once()
+            ->andReturn(null);
+
+        $this->app->instance(
+            AuditLogger::class,
+            $logger
+        );
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'cancelled']
+        )->assertStatus(500);
+
+        $this->assertSame(
+            'published',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertCount(
+            0,
+            $this->readAudits($id)
+        );
+    }
+
+    public function test_cancellation_audit_requires_admin_and_event(): void
+    {
+        $logger = new AuditLogger();
+
+        $this->assertNull($logger->prepare(
+            'cancelled',
+            'events',
+            'event-test',
+            $this->sellerId,
+            'seller',
+            ['status']
+        ));
+
+        $this->assertNull($logger->prepare(
+            'cancelled',
+            'news',
+            'news-test',
+            $this->adminId,
+            'admin',
+            ['status']
+        ));
+
+        $this->assertNull($logger->prepare(
+            'cancelled',
+            'events',
+            'event-test',
+            $this->adminId,
+            'admin',
+            ['name']
+        ));
+
+        $this->assertIsArray($logger->prepare(
+            'cancelled',
+            'events',
+            'event-test',
+            $this->adminId,
+            'admin',
+            ['status']
+        ));
+    }
+
+    public function test_cancelled_event_preserves_historical_records(): void
+    {
+        $id = $this->createEvent('published');
+
+        $buyer = $this->createUser('customer');
+
+        $orderId = $this->prefix . '-order';
+        $ticketId = $this->prefix . '-ticket';
+
+        $this->seedDocument('orders', $orderId, [
+            'eventId' => $id,
+            'sellerId' => $this->sellerId,
+            'userId' => $buyer,
+            'status' => 'paid',
+            'quantity' => 1,
+            'total' => 50000,
+            'currency' => 'MXN',
+        ]);
+
+        $this->seedDocument('tickets', $ticketId, [
+            'eventId' => $id,
+            'orderId' => $orderId,
+            'userId' => $buyer,
+            'status' => 'valid',
+        ]);
+
+        $orderBefore = $this->read(
+            'orders',
+            $orderId
+        );
+
+        $ticketBefore = $this->read(
+            'tickets',
+            $ticketId
+        );
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'cancelled']
+        )->assertOk();
+
+        $this->assertEquals(
+            $orderBefore,
+            $this->read('orders', $orderId)
+        );
+
+        $this->assertEquals(
+            $ticketBefore,
+            $this->read('tickets', $ticketId)
+        );
+
+        $this->assertSame(
+            'cancelled',
+            $this->read('events', $id)['status']
+        );
+    }
+
+    public function test_cancelled_event_blocks_traditional_ticket_issuance(): void
+    {
+        $this->verifyCancelledEventIssuance(false);
+    }
+
+    public function test_cancelled_event_blocks_multiple_ticket_issuance(): void
+    {
+        $this->verifyCancelledEventIssuance(true);
+    }
+
+    private function verifyCancelledEventIssuance(
+        bool $multiple
+    ): void {
+        $eventId = $this->createEvent('published');
+        $buyerId = $this->createUser('customer');
+
+        $orderId = $this->prefix . '-issuance-order';
+        $reservationId = $this->prefix . '-reservation';
+        $typeId = 'general';
+
+        $paymentReference = $this->prefix . '-payment';
+
+        $now = new DateTimeImmutable();
+
+        $expiresAt = new Timestamp(
+            $now->modify('+15 minutes')
+        );
+
+        $order = [
+            'eventId' => $eventId,
+            'sellerId' => $this->sellerId,
+            'userId' => $buyerId,
+            'channel' => 'online',
+            'reservationId' => $reservationId,
+            'quantity' => 1,
+            'status' => 'pending',
+            'currency' => 'MXN',
+            'subtotal' => 50000,
+            'fees' => 0,
+            'total' => 50000,
+            'expiresAt' => $expiresAt,
+        ];
+
+        $reservation = [
+            'eventId' => $eventId,
+            'userId' => $buyerId,
+            'orderId' => $orderId,
+            'quantity' => 1,
+            'status' => 'active',
+            'currency' => 'MXN',
+            'expiresAt' => $expiresAt,
+        ];
+
+        if ($multiple) {
+            $order['items'] = [
+                [
+                    'ticketTypeId' => $typeId,
+                    'quantity' => 1,
+                    'unitPrice' => 50000,
+                    'subtotal' => 50000,
+                ],
+            ];
+
+            $reservation['items'] = [
+                [
+                    'ticketTypeId' => $typeId,
+                    'quantity' => 1,
+                    'unitPrice' => 50000,
+                    'currency' => 'MXN',
+                ],
+            ];
+        } else {
+            $order['ticketTypeId'] = $typeId;
+            $order['unitPrice'] = 50000;
+
+            $reservation['ticketTypeId'] = $typeId;
+            $reservation['unitPrice'] = 50000;
+        }
+
+        $this->seedDocument(
+            'orders',
+            $orderId,
+            $order
+        );
+
+        $eventRef = $this->firestore
+            ->collection('events')
+            ->document($eventId);
+
+        $reservationRef = $eventRef
+            ->collection('reservations')
+            ->document($reservationId);
+
+        $inventoryRef = $eventRef
+            ->collection('ticketTypes')
+            ->document($typeId);
+
+        $this->documents[] = $reservationRef;
+        $this->documents[] = $inventoryRef;
+
+        $reservationRef->create($reservation);
+
+        $inventoryRef->create([
+            'name' => 'General',
+            'status' => 'active',
+            'capacity' => 100,
+            'sold' => 0,
+            'reserved' => 1,
+            'price' => 50000,
+            'currency' => 'MXN',
+        ]);
+
+        $orderBefore = $this->read(
+            'orders',
+            $orderId
+        );
+
+        $reservationBefore = $reservationRef
+            ->snapshot()
+            ->data();
+
+        $inventoryBefore = $inventoryRef
+            ->snapshot()
+            ->data();
+
+        $paymentRef = $this->firestore
+            ->collection('paymentReferences')
+            ->document(hash('sha256', $paymentReference));
+
+        $this->documents[] = $paymentRef;
+
+        $ticketIds = app(
+            \App\Services\TicketIdGenerator::class
+        )->generateForOrder($orderId, 1);
+
+        $ticketRefs = [];
+
+        foreach ($ticketIds as $ticketId) {
+            $ticketRef = $this->firestore
+                ->collection('tickets')
+                ->document($ticketId);
+
+            $ticketRefs[] = $ticketRef;
+            $this->documents[] = $ticketRef;
+        }
+
+        // Cancelar el evento utilizando el endpoint administrativo.
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/events/' . $eventId . '/status',
+            ['status' => 'cancelled']
+        )->assertOk();
+
+        $service = $multiple
+            ? app(\App\Services\MultiTicketIssuanceService::class)
+            : app(\App\Services\TicketIssuanceService::class);
+
+        try {
+            $service->issueForVerifiedPayment(
+                $orderId,
+                $paymentReference
+            );
+
+            $this->fail(
+                'La emision debio ser rechazada.'
+            );
+
+        } catch (\DomainException $exception) {
+            $this->assertSame(
+                409,
+                $exception->getCode()
+            );
+
+            $this->assertSame(
+                'No se pueden emitir boletos para un evento cancelado.',
+                $exception->getMessage()
+            );
+        }
+
+        // No modificar el pedido pendiente.
+        $this->assertEquals(
+            $orderBefore,
+            $this->read('orders', $orderId)
+        );
+
+        // No confirmar ni consumir la reserva.
+        $this->assertEquals(
+            $reservationBefore,
+            $reservationRef->snapshot()->data()
+        );
+
+        // No convertir inventario reservado en vendido.
+        $this->assertEquals(
+            $inventoryBefore,
+            $inventoryRef->snapshot()->data()
+        );
+
+        // No registrar una referencia de pago.
+        $this->assertFalse(
+            $paymentRef->snapshot()->exists()
+        );
+
+        // No emitir boletos.
+        foreach ($ticketRefs as $ticketRef) {
+            $this->assertFalse(
+                $ticketRef->snapshot()->exists()
+            );
+        }
+
+        $this->assertSame(
+            'cancelled',
+            $this->read('events', $eventId)['status']
+        );
+    }
+
+    public function test_event_without_ticket_types_cannot_be_published(): void
+    {
+        $id = $this->createEvent('draft');
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'published']
+        )
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['ticketTypes']);
+
+        $this->assertSame(
+            'draft',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertCount(0, $this->readAudits($id));
+    }
+
+    public function test_event_with_inactive_ticket_types_cannot_be_published(): void
+    {
+        $id = $this->createEvent('draft');
+
+        $this->createPublicationTicketType($id, [
+            'status' => 'inactive',
+        ]);
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'published']
+        )
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['ticketTypes']);
+
+        $this->assertSame(
+            'draft',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertCount(0, $this->readAudits($id));
+    }
+
+    public function test_event_with_zero_capacity_cannot_be_published(): void
+    {
+        $id = $this->createEvent('draft');
+
+        $this->createPublicationTicketType($id, [
+            'capacity' => 0,
+        ]);
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'published']
+        )
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['ticketTypes']);
+
+        $this->assertSame(
+            'draft',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertCount(0, $this->readAudits($id));
+    }
+
+    public function test_event_with_negative_capacity_cannot_be_published(): void
+    {
+        $id = $this->createEvent('draft');
+
+        $this->createPublicationTicketType($id, [
+            'capacity' => -10,
+        ]);
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'published']
+        )
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['ticketTypes']);
+
+        $this->assertSame(
+            'draft',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertCount(0, $this->readAudits($id));
+    }
+
+    public function test_event_with_inconsistent_inventory_cannot_be_published(): void
+    {
+        $id = $this->createEvent('draft');
+
+        $this->createPublicationTicketType($id, [
+            'capacity' => 100,
+            'sold' => 90,
+            'reserved' => 20,
+        ]);
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'published']
+        )
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['ticketTypes']);
+
+        $this->assertSame(
+            'draft',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertCount(0, $this->readAudits($id));
+    }
+
+    public function test_event_with_incomplete_information_cannot_be_published(): void
+    {
+        $id = $this->createEvent('draft', null, [
+            'name' => '',
+            'description' => '',
+            'category' => '',
+            'venue' => '',
+        ]);
+
+        $this->createPublicationTicketType($id);
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'published']
+        )
+            ->assertStatus(422)
+            ->assertJsonValidationErrors([
+                'name',
+                'description',
+                'category',
+                'venue',
+            ]);
+
+        $this->assertSame(
+            'draft',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertCount(0, $this->readAudits($id));
+    }
+
+    public function test_sold_out_event_can_be_republished(): void
+    {
+        $id = $this->createEvent('unpublished');
+
+        $this->createPublicationTicketType($id, [
+            'capacity' => 100,
+            'sold' => 100,
+            'reserved' => 0,
+        ]);
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'published']
+        )
+            ->assertOk()
+            ->assertJsonPath('event.status', 'published');
+
+        $this->assertAudit(
+            $id,
+            'events',
+            'published',
+            $this->adminId
+        );
+    }
+
+    public function test_event_with_valid_capacity_can_be_published(): void
+    {
+        $id = $this->createEvent('draft');
+
+        $this->createPublicationTicketType($id, [
+            'capacity' => 100,
+            'sold' => 10,
+            'reserved' => 20,
+        ]);
+
+        $this->authenticate($this->sellerId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'published']
+        )
+            ->assertOk()
+            ->assertJsonPath('event.status', 'published');
+
+        $this->assertSame(
+            'published',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertAudit(
+            $id,
+            'events',
+            'published',
+            $this->sellerId,
+            'seller'
+        );
+    }
+
+    public function test_event_without_cover_cannot_be_published(): void
+    {
+        $id = $this->createEvent('draft', null, [
+            'imageUrl' => null,
+        ]);
+
+        $this->createPublicationTicketType($id);
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/events/' . $id . '/status',
+            ['status' => 'published']
+        )
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['imageUrl']);
+
+        $this->assertSame(
+            'draft',
+            $this->read('events', $id)['status']
+        );
+
+        $this->assertCount(
+            0,
+            $this->readAudits($id)
+        );
+    }
+
+    protected function tearDown(): void
+    {
+        try {
+            if (
+                $this->firestore !== null &&
+                app()->environment('testing') &&
+                getenv('FIRESTORE_EMULATOR_HOST') ===
+                    '127.0.0.1:8080' &&
+                getenv('GOOGLE_CLOUD_PROJECT') ===
+                    'demo-bluepass-hu04'
+            ) {
+                // Eliminar únicamente auditorías de esta prueba.
+                foreach ($this->resources as $id => $resource) {
+                    foreach (
+                        $this->firestore
+                            ->collection('audit_logs')
+                            ->where('resourceId', '=', $id)
+                            ->documents() as $audit
+                    ) {
+                        $data = $audit->data();
+
+                        if (
+                            ($data['resourceType'] ?? null)
+                                === $resource &&
+                            str_starts_with(
+                                $id,
+                                $this->prefix . '-'
+                            )
+                        ) {
+                            $audit->reference()->delete();
+                        }
+                    }
+                }
+
+                // Eliminar únicamente documentos creados.
+                foreach (
+                    array_reverse($this->documents)
+                    as $document
+                ) {
+                    $document->delete();
+                }
+            }
+        } finally {
+            parent::tearDown();
+        }
+    }
+}

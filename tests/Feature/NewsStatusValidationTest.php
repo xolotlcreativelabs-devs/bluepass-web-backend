@@ -53,7 +53,7 @@ class NewsStatusValidationTest extends TestCase
 
         $this->withToken('token-ficticio')
             ->patchJson('/api/news/noticia-prueba/status', [
-                'status' => 'archived',
+                'status' => 'invalid_status',
             ])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['status']);

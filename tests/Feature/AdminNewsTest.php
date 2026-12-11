@@ -188,7 +188,7 @@ class AdminNewsTest extends TestCase
 
         $this->withToken(self::TOKEN)
             ->getJson(
-                '/api/admin/news?status=archived&page=0&perPage=500'
+                '/api/admin/news?status=invalid_status&page=0&perPage=500'
             )
             ->assertStatus(422)
             ->assertJsonValidationErrors([
