@@ -37,6 +37,11 @@ use Illuminate\Support\Facades\Route;
 // Rutas de autenticacion.
 Route::middleware('throttle:bluepass-auth')->group(function () {
     Route::post(
+        '/auth/register/seller',
+        [\App\Http\Controllers\Api\RegisterSellerController::class, 'store']
+    );
+
+    Route::post(
         '/auth/register',
         [RegisterCustomerController::class, 'store']
     );
