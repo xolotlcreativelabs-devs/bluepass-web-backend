@@ -2395,6 +2395,182 @@ class RefundIntegrationTest extends TestCase
         );
     }
 
+    public function test_admin_refund_detail_includes_display_names(): void
+    {
+        $order = $this->createOrder();
+
+        $id = $this->createRefund($order);
+
+        $this->authenticate($this->adminId);
+
+        $this->getJson($this->adminUrl($id))
+            ->assertOk()
+            ->assertJsonPath(
+                'refund.buyerName',
+                'Usuario de prueba'
+            )
+            ->assertJsonPath(
+                'refund.eventName',
+                'Evento de devoluciones'
+            )
+            ->assertJsonPath(
+                'mode',
+                'emulator'
+            );
+    }
+
+    public function test_admin_prefers_buyer_name_from_order(): void
+    {
+        $order = $this->createOrder(
+            null,
+            [
+                'buyer' => [
+                    'name' => 'Comprador del pedido',
+                    'email' => 'private@example.test',
+                ],
+            ]
+        );
+
+        $id = $this->createRefund($order);
+
+        $this->authenticate($this->adminId);
+
+        $this->getJson($this->adminUrl($id))
+            ->assertOk()
+            ->assertJsonPath(
+                'refund.buyerName',
+                'Comprador del pedido'
+            )
+            ->assertJsonMissing([
+                'email' => 'private@example.test',
+            ]);
+    }
+
+    public function test_missing_event_name_returns_null(): void
+    {
+        $order = $this->createOrder();
+
+        $id = $this->createRefund($order);
+
+        $this->firestore
+            ->collection('events')
+            ->document($order['eventId'])
+            ->delete();
+
+        $this->authenticate($this->adminId);
+
+        $this->getJson($this->adminUrl($id))
+            ->assertOk()
+            ->assertJsonPath(
+                'refund.eventName',
+                null
+            );
+    }
+
+    public function test_customer_does_not_receive_admin_display_names(): void
+    {
+        $order = $this->createOrder();
+
+        $id = $this->createRefund($order);
+
+        $this->getJson('/api/refunds/' . $id)
+            ->assertOk()
+            ->assertJsonMissingPath(
+                'refund.buyerName'
+            )
+            ->assertJsonMissingPath(
+                'refund.eventName'
+            );
+    }
+
+    public function test_admin_listing_includes_display_names(): void
+    {
+        $order = $this->createOrder();
+
+        $id = $this->createRefund($order);
+
+        $this->authenticate($this->adminId);
+
+        $cursor = null;
+        $row = null;
+
+        do {
+            $url = '/api/admin/refunds?limit=50';
+
+            if ($cursor !== null) {
+                $url .= '&cursor=' . $cursor;
+            }
+
+            $response = $this->getJson($url)
+                ->assertOk();
+
+            foreach ($response->json('refunds') as $refund) {
+                if ($refund['id'] === $id) {
+                    $row = $refund;
+
+                    break;
+                }
+            }
+
+            $cursor = $response->json(
+                'pagination.nextCursor'
+            );
+
+        } while ($row === null && $cursor !== null);
+
+        $this->assertNotNull($row);
+
+        $this->assertSame(
+            'Usuario de prueba',
+            $row['buyerName']
+        );
+
+        $this->assertSame(
+            'Evento de devoluciones',
+            $row['eventName']
+        );
+    }
+
+    public function test_emulator_keeps_original_refund_collection(): void
+    {
+        $this->assertSame(
+            'refunds',
+            \App\Services\RefundEnvironment::collection(
+                $this->firestore
+            )
+        );
+
+        $this->assertSame(
+            'audit_logs',
+            \App\Services\RefundEnvironment::auditCollection(
+                $this->firestore
+            )
+        );
+    }
+
+    public function test_integration_mode_is_not_enabled_in_testing(): void
+    {
+        config([
+            'bluepass.admin_refund_read_enabled' => true,
+            'bluepass.admin_refund_simulation_enabled' => true,
+            'bluepass.admin_refund_demo_project' =>
+                'demo-bluepass-hu04',
+        ]);
+
+        $this->assertFalse(
+            \App\Services\RefundEnvironment::isIntegration(
+                $this->firestore
+            )
+        );
+
+        $this->assertSame(
+            'emulator',
+            \App\Services\RefundEnvironment::mode(
+                $this->firestore
+            )
+        );
+    }
+
     protected function tearDown(): void
     {
         try {

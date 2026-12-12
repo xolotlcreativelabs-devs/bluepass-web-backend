@@ -32,20 +32,20 @@ class RefundService
     public function ensureEnabled(
         FirestoreClient $firestore
     ): void {
-        if (
-            !app()->environment('testing') ||
-            getenv('FIRESTORE_EMULATOR_HOST') !==
-                '127.0.0.1:8080' ||
-            getenv('GOOGLE_CLOUD_PROJECT') !==
-                'demo-bluepass-hu04' ||
-            $firestore->collection('refunds')->name() !==
-                'projects/demo-bluepass-hu04/databases/(default)/documents/refunds'
-        ) {
-            throw new DomainException(
-                'El servicio de devoluciones aun no esta habilitado.',
-                503
-            );
+        RefundEnvironment::ensureCustomer($firestore);
+    }
+
+    private function ensureReadEnabled(
+        FirestoreClient $firestore,
+        string $role
+    ): void {
+        if ($role === 'admin') {
+            RefundEnvironment::ensureAdminRead($firestore);
+
+            return;
         }
+
+        $this->ensureEnabled($firestore);
     }
 
     /**
@@ -366,7 +366,7 @@ class RefundService
         int $limit = 20,
         ?string $cursor = null
     ): array {
-        $this->ensureEnabled($firestore);
+        $this->ensureReadEnabled($firestore, $role);
 
         return $this->transactions->run(
             $firestore,
@@ -385,7 +385,9 @@ class RefundService
                 );
 
                 $collection = $firestore
-                    ->collection('refunds');
+                    ->collection(
+                        RefundEnvironment::collection($firestore)
+                    );
 
                 $query = $collection;
 
@@ -426,6 +428,20 @@ class RefundService
                         );
                     }
 
+                    RefundEnvironment::ensureDemoRecord(
+                        $firestore,
+                        $snapshot->data()
+                    );
+
+                    RefundEnvironment::ensureDemoDocument(
+                        $firestore,
+                        $snapshot->data()
+                    );
+
+                    $this->validateRefund(
+                        $snapshot->data()
+                    );
+
                     $query = $query->startAfter(
                         $snapshot
                     );
@@ -453,6 +469,16 @@ class RefundService
                             403
                         );
                     }
+
+                    RefundEnvironment::ensureDemoRecord(
+                        $firestore,
+                        $data
+                    );
+
+                    RefundEnvironment::ensureDemoDocument(
+                        $firestore,
+                        $data
+                    );
 
                     $this->validateRefund($data);
 
@@ -497,6 +523,15 @@ class RefundService
                             $row['tickets'] = $context['tickets'];
                             $row['contextAvailable'] = true;
 
+                            $row = array_merge(
+                                $row,
+                                $this->displayNames(
+                                    $transaction,
+                                    $firestore,
+                                    $order
+                                )
+                            );
+
                         } catch (DomainException $exception) {
                             if (!in_array(
                                 $exception->getCode(),
@@ -512,6 +547,8 @@ class RefundService
                             $row['payment'] = null;
                             $row['tickets'] = [];
                             $row['contextAvailable'] = false;
+                            $row['buyerName'] = null;
+                            $row['eventName'] = null;
                         }
                     }
 
@@ -532,6 +569,9 @@ class RefundService
                                 : null,
                     ],
                     'simulation' => true,
+                    'mode' => RefundEnvironment::mode(
+                        $firestore
+                    ),
                 ];
             }
         );
@@ -546,7 +586,7 @@ class RefundService
         string $role,
         string $refundId
     ): array {
-        $this->ensureEnabled($firestore);
+        $this->ensureReadEnabled($firestore, $role);
 
         $this->requireId($refundId);
 
@@ -568,8 +608,13 @@ class RefundService
                 $refund = $this->read(
                     $transaction,
                     $firestore,
-                    'refunds',
+                    RefundEnvironment::collection($firestore),
                     $refundId
+                );
+
+                RefundEnvironment::ensureDemoRecord(
+                    $firestore,
+                    $refund
                 );
 
                 if (
@@ -614,15 +659,31 @@ class RefundService
                     $context
                 );
 
+                $formatted = $this->formatRefund(
+                    $refundId,
+                    $refund
+                );
+
+                if ($role === 'admin') {
+                    $formatted = array_merge(
+                        $formatted,
+                        $this->displayNames(
+                            $transaction,
+                            $firestore,
+                            $order
+                        )
+                    );
+                }
+
                 return [
-                    'refund' => $this->formatRefund(
-                        $refundId,
-                        $refund
-                    ),
+                    'refund' => $formatted,
                     'order' => $context['order'],
                     'payment' => $context['payment'],
                     'tickets' => $context['tickets'],
                     'simulation' => true,
+                    'mode' => RefundEnvironment::mode(
+                        $firestore
+                    ),
                 ];
             }
         );
@@ -638,7 +699,7 @@ class RefundService
         string $status,
         string $reason
     ): array {
-        $this->ensureEnabled($firestore);
+        RefundEnvironment::ensureAdminDecision($firestore);
 
         $this->requireId($refundId);
 
@@ -660,11 +721,15 @@ class RefundService
         }
 
         $refundRef = $firestore
-            ->collection('refunds')
+            ->collection(
+                RefundEnvironment::collection($firestore)
+            )
             ->document($refundId);
 
         $auditRef = $firestore
-            ->collection('audit_logs')
+            ->collection(
+                RefundEnvironment::auditCollection($firestore)
+            )
             ->document(
                 hash(
                     'sha256',
@@ -693,8 +758,13 @@ class RefundService
                 $refund = $this->read(
                     $transaction,
                     $firestore,
-                    'refunds',
+                    RefundEnvironment::collection($firestore),
                     $refundId
+                );
+
+                RefundEnvironment::ensureDemoRecord(
+                    $firestore,
+                    $refund
                 );
 
                 $this->validateRefund($refund);
@@ -720,6 +790,10 @@ class RefundService
                 ) {
                     return [
                         'changed' => false,
+                        'simulation' => true,
+                        'mode' => RefundEnvironment::mode(
+                            $firestore
+                        ),
                         'refund' => $this->formatRefund(
                             $refundId,
                             $refund
@@ -815,6 +889,17 @@ class RefundService
                         'schemaVersion' => 1,
                         'simulation' => true,
                         'createdAt' => $now,
+                        ...(
+                            RefundEnvironment::usesDemoCollections(
+                                $firestore
+                            )
+                                ? [
+                                    'integrationDemo' => true,
+                                    'demoDataset' =>
+                                        'bp-refund-demo-v1',
+                                ]
+                                : []
+                        ),
                     ]
                 );
 
@@ -823,6 +908,10 @@ class RefundService
 
                 return [
                     'changed' => true,
+                    'simulation' => true,
+                    'mode' => RefundEnvironment::mode(
+                        $firestore
+                    ),
                     'refund' => $this->formatRefund(
                         $refundId,
                         array_replace(
@@ -962,7 +1051,12 @@ class RefundService
 
         $paymentSnapshot = $transaction->snapshot(
             $firestore
-                ->collection('payments')
+                ->collection(
+                    RefundEnvironment::dataCollection(
+                        $firestore,
+                        'payments'
+                    )
+                )
                 ->document($orderId)
         );
 
@@ -989,6 +1083,11 @@ class RefundService
                     409
                 );
             }
+
+            RefundEnvironment::ensureDemoDocument(
+                $firestore,
+                $saved
+            );
 
             $this->validateManualPayment(
                 $orderId,
@@ -1321,7 +1420,8 @@ class RefundService
             $firestore,
             'users',
             $uid,
-            403
+            403,
+            true
         );
 
         if (
@@ -1341,13 +1441,39 @@ class RefundService
         FirestoreClient $firestore,
         string $collection,
         string $id,
-        int $code = 404
+        int $code = 404,
+        bool $authorizationProfile = false
     ): array {
         $this->requireId($id);
 
+        if ($authorizationProfile) {
+            if ($collection !== 'users') {
+                throw new DomainException(
+                    'Coleccion de autorizacion invalida.',
+                    409
+                );
+            }
+
+            $resolvedCollection = 'users';
+
+        } elseif (
+            $collection === RefundEnvironment::collection(
+                $firestore
+            )
+        ) {
+            $resolvedCollection = $collection;
+
+        } else {
+            $resolvedCollection =
+                RefundEnvironment::dataCollection(
+                    $firestore,
+                    $collection
+                );
+        }
+
         $snapshot = $transaction->snapshot(
             $firestore
-                ->collection($collection)
+                ->collection($resolvedCollection)
                 ->document($id)
         );
 
@@ -1364,6 +1490,13 @@ class RefundService
             throw new DomainException(
                 'El registro solicitado es inconsistente.',
                 409
+            );
+        }
+
+        if (!$authorizationProfile) {
+            RefundEnvironment::ensureDemoDocument(
+                $firestore,
+                $data
             );
         }
 
@@ -1418,6 +1551,117 @@ class RefundService
         return $this->date($value)?->format(
             DateTimeInterface::ATOM
         );
+    }
+
+    private function displayNames(
+        Transaction $transaction,
+        FirestoreClient $firestore,
+        array $order
+    ): array {
+        $buyerName = null;
+        $eventName = null;
+
+        $buyer = $order['buyer'] ?? null;
+
+        if (is_array($buyer)) {
+            $buyerName = $this->displayName(
+                $buyer['name'] ?? null
+            );
+        }
+
+        $userId = $order['userId'] ?? null;
+
+        if (
+            $buyerName === null &&
+            $this->validId($userId)
+        ) {
+            $snapshot = $transaction->snapshot(
+                $firestore
+                    ->collection(
+                        RefundEnvironment::dataCollection(
+                            $firestore,
+                            'users'
+                        )
+                    )
+                    ->document($userId)
+            );
+
+            if ($snapshot->exists()) {
+                $profile = $snapshot->data();
+
+                RefundEnvironment::ensureDemoDocument(
+                    $firestore,
+                    $profile
+                );
+
+                if (
+                    is_array($profile) &&
+                    ($profile['authSubject'] ?? null)
+                        === $userId &&
+                    ($profile['role'] ?? null)
+                        === 'customer'
+                ) {
+                    $buyerName = $this->displayName(
+                        $profile['name'] ?? null
+                    );
+                }
+            }
+        }
+
+        $eventId = $order['eventId'] ?? null;
+
+        if ($this->validId($eventId)) {
+            $snapshot = $transaction->snapshot(
+                $firestore
+                    ->collection(
+                        RefundEnvironment::dataCollection(
+                            $firestore,
+                            'events'
+                        )
+                    )
+                    ->document($eventId)
+            );
+
+            if ($snapshot->exists()) {
+                $event = $snapshot->data();
+
+                RefundEnvironment::ensureDemoDocument(
+                    $firestore,
+                    $event
+                );
+
+                if (is_array($event)) {
+                    $eventName = $this->displayName(
+                        $event['name'] ?? null
+                    );
+                }
+            }
+        }
+
+        return [
+            'buyerName' => $buyerName,
+            'eventName' => $eventName,
+        ];
+    }
+
+    private function displayName(
+        mixed $value
+    ): ?string {
+        if (!is_string($value)) {
+            return null;
+        }
+
+        $value = trim($value);
+
+        if (
+            $value === '' ||
+            mb_strlen($value) > 250 ||
+            preg_match('/[\x00-\x1F\x7F]/', $value)
+        ) {
+            return null;
+        }
+
+        return $value;
     }
 
     private function formatRefund(

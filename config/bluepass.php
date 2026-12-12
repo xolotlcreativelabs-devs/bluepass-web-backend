@@ -48,4 +48,21 @@ return [
         false
     ),
 
+    // Consultas administrativas de devoluciones simuladas.
+    'admin_refund_read_enabled' => env(
+        'BLUEPASS_ADMIN_REFUND_READ_ENABLED',
+        false
+    ),
+
+    // Decisiones administrativas exclusivamente simuladas.
+    'admin_refund_simulation_enabled' => env(
+        'BLUEPASS_ADMIN_REFUND_SIMULATION_ENABLED',
+        false
+    ),
+
+    // Proyecto autorizado para la integracion de devoluciones.
+    'admin_refund_demo_project' => env(
+        'BLUEPASS_ADMIN_REFUND_DEMO_PROJECT'
+    ),
+
 ];
