@@ -62,6 +62,11 @@ class RefundDemoIntegrationTest extends TestCase
             'bluepass.admin_refund_demo_emulator' => true,
         ]);
 
+        $this->app->instance(
+            Auth::class,
+            Mockery::mock(Auth::class)
+        );
+
         $this->adminId = $this->createUser('admin');
 
         $this->sellerId = $this->createUser('seller');
@@ -75,7 +80,8 @@ class RefundDemoIntegrationTest extends TestCase
     }
 
     private function createUser(
-        string $role
+        string $role,
+        string $status = 'active'
     ): string {
         $id = 'refund-demo-test-' .
             $role . '-' .
@@ -90,7 +96,7 @@ class RefundDemoIntegrationTest extends TestCase
             'email' => $id . '@example.test',
             'authSubject' => $id,
             'role' => $role,
-            'status' => 'active',
+            'status' => $status,
         ]);
 
         $this->users[] = $reference;
@@ -525,6 +531,393 @@ class RefundDemoIntegrationTest extends TestCase
                     'Intento de completar una devolucion.',
             ]
         )->assertStatus(422);
+    }
+
+    private function assertAdministrativeAccessDenied(
+        string $id,
+        int $expectedStatus
+    ): void {
+        $this->getJson(
+            '/api/admin/refunds'
+        )->assertStatus($expectedStatus);
+
+        $this->getJson(
+            '/api/admin/refunds/' . $id
+        )->assertStatus($expectedStatus);
+
+        foreach (['approved', 'rejected'] as $status) {
+            $this->patchJson(
+                '/api/admin/refunds/' .
+                    $id . '/status',
+                [
+                    'status' => $status,
+                    'reason' =>
+                        'Intento de decision no autorizada.',
+                ]
+            )->assertStatus($expectedStatus);
+        }
+    }
+
+    private function refundSecuritySnapshot(
+        string $id
+    ): array {
+        $audit = $this->firestore
+            ->collection('refunds_demo_audit')
+            ->document(
+                hash(
+                    'sha256',
+                    'refund-decision:' . $id
+                )
+            )
+            ->snapshot();
+
+        return [
+            'refund' => $this->read(
+                'refunds_demo',
+                $id
+            ),
+            'auditExists' => $audit->exists(),
+            'audit' => $audit->exists()
+                ? $audit->data()
+                : null,
+        ];
+    }
+
+    public function test_demo_security_active_staff_cannot_access_any_admin_endpoint(): void
+    {
+        $id = $this->refundId(1);
+
+        $before = $this->refundSecuritySnapshot(
+            $id
+        );
+
+        $staffId = $this->createUser('staff');
+
+        $this->authenticate($staffId);
+
+        $this->assertAdministrativeAccessDenied(
+            $id,
+            403
+        );
+
+        $this->assertEquals(
+            $before,
+            $this->refundSecuritySnapshot($id)
+        );
+    }
+
+    public function test_demo_security_guest_cannot_access_any_admin_endpoint(): void
+    {
+        $id = $this->refundId(1);
+
+        $before = $this->refundSecuritySnapshot(
+            $id
+        );
+
+        $this->assertAdministrativeAccessDenied(
+            $id,
+            401
+        );
+
+        $this->assertEquals(
+            $before,
+            $this->refundSecuritySnapshot($id)
+        );
+    }
+
+    public function test_demo_security_inactive_admin_cannot_access_any_admin_endpoint(): void
+    {
+        $id = $this->refundId(1);
+
+        $before = $this->refundSecuritySnapshot(
+            $id
+        );
+
+        $adminId = $this->createUser(
+            'admin',
+            'inactive'
+        );
+
+        $this->authenticate($adminId);
+
+        $this->assertAdministrativeAccessDenied(
+            $id,
+            403
+        );
+
+        $this->assertEquals(
+            $before,
+            $this->refundSecuritySnapshot($id)
+        );
+    }
+
+    public function test_demo_security_suspended_admin_cannot_access_any_admin_endpoint(): void
+    {
+        $id = $this->refundId(1);
+
+        $before = $this->refundSecuritySnapshot(
+            $id
+        );
+
+        $adminId = $this->createUser(
+            'admin',
+            'suspended'
+        );
+
+        $this->authenticate($adminId);
+
+        $this->assertAdministrativeAccessDenied(
+            $id,
+            403
+        );
+
+        $this->assertEquals(
+            $before,
+            $this->refundSecuritySnapshot($id)
+        );
+    }
+
+    public function test_demo_security_customer_cannot_change_refunds_or_audits(): void
+    {
+        $id = $this->refundId(1);
+
+        $before = $this->refundSecuritySnapshot(
+            $id
+        );
+
+        $this->authenticate($this->customerId);
+
+        $this->assertAdministrativeAccessDenied(
+            $id,
+            403
+        );
+
+        $this->assertEquals(
+            $before,
+            $this->refundSecuritySnapshot($id)
+        );
+    }
+
+    public function test_demo_security_seller_cannot_change_refunds_or_audits(): void
+    {
+        $id = $this->refundId(1);
+
+        $before = $this->refundSecuritySnapshot(
+            $id
+        );
+
+        $this->authenticate($this->sellerId);
+
+        $this->assertAdministrativeAccessDenied(
+            $id,
+            403
+        );
+
+        $this->assertEquals(
+            $before,
+            $this->refundSecuritySnapshot($id)
+        );
+    }
+
+    public function test_demo_security_admin_cannot_inject_monetary_refund_fields(): void
+    {
+        $id = $this->refundId(1);
+
+        $before = $this->refundSecuritySnapshot(
+            $id
+        );
+
+        $commercialBefore =
+            $this->commercialSnapshot();
+
+        $this->authenticate($this->adminId);
+
+        foreach ([
+            'refundConfirmed' => true,
+            'reference' => 'fake-refund-reference',
+            'amount' => 999999,
+            'completedAt' => '2026-12-11T12:00:00Z',
+            'simulation' => false,
+            'commercialPolicyConfirmed' => true,
+            'integrationDemo' => false,
+            'providerReconciled' => true,
+        ] as $field => $value) {
+            $this->patchJson(
+                '/api/admin/refunds/' .
+                    $id . '/status',
+                [
+                    'status' => 'approved',
+                    'reason' =>
+                        'Intento de manipulacion de campos.',
+                    $field => $value,
+                ]
+            )->assertStatus(422);
+        }
+
+        $this->assertEquals(
+            $before,
+            $this->refundSecuritySnapshot($id)
+        );
+
+        $this->assertEquals(
+            $commercialBefore,
+            $this->commercialSnapshot()
+        );
+    }
+
+    public function test_demo_security_decisions_do_not_modify_inventory_or_execute_refunds(): void
+    {
+        $this->authenticate($this->adminId);
+
+        $approvedId = $this->refundId(1);
+        $rejectedId = $this->refundId(2);
+
+        $this->preserveDecision($approvedId);
+        $this->preserveDecision($rejectedId);
+
+        $inventoryReferences = [];
+
+        try {
+            foreach ([
+                'events',
+                'refunds_demo_events',
+            ] as $collection) {
+                $eventId = $collection === 'events'
+                    ? 'refund-security-inventory-' .
+                        bin2hex(random_bytes(8))
+                    : 'bp-refund-demo-v1-01-event';
+
+                $reference = $this->firestore
+                    ->collection($collection)
+                    ->document($eventId)
+                    ->collection('ticketTypes')
+                    ->document(
+                        'security-test-' .
+                            bin2hex(random_bytes(8))
+                    );
+
+                $reference->create([
+                    'name' => 'Inventario de prueba',
+                    'capacity' => 100,
+                    'sold' => 20,
+                    'reserved' => 5,
+                    'price' => 25000,
+                    'currency' => 'MXN',
+                    'status' => 'active',
+                ]);
+
+                $inventoryReferences[] = [
+                    'reference' => $reference,
+                    'data' => $reference
+                        ->snapshot()
+                        ->data(),
+                ];
+            }
+
+            $before = $this->commercialSnapshot();
+
+            foreach ([
+                $approvedId => 'approved',
+                $rejectedId => 'rejected',
+            ] as $id => $status) {
+                $this->patchJson(
+                    '/api/admin/refunds/' .
+                        $id . '/status',
+                    [
+                        'status' => $status,
+                        'reason' =>
+                            'Verificacion final de seguridad.',
+                    ]
+                )
+                    ->assertOk()
+                    ->assertJsonPath('changed', true)
+                    ->assertJsonPath(
+                        'refund.status',
+                        $status
+                    )
+                    ->assertJsonPath(
+                        'refund.refundConfirmed',
+                        false
+                    )
+                    ->assertJsonPath(
+                        'refund.reference',
+                        null
+                    )
+                    ->assertJsonPath(
+                        'refund.completedAt',
+                        null
+                    )
+                    ->assertJsonPath(
+                        'refund.simulation',
+                        true
+                    )
+                    ->assertJsonPath(
+                        'refund.commercialPolicyConfirmed',
+                        false
+                    );
+
+                $this->getJson(
+                    '/api/admin/refunds/' . $id
+                )
+                    ->assertOk()
+                    ->assertJsonPath(
+                        'order.status',
+                        'paid'
+                    )
+                    ->assertJsonPath(
+                        'payment.providerReconciled',
+                        false
+                    );
+
+                $refund = $this->read(
+                    'refunds_demo',
+                    $id
+                );
+
+                $this->assertFalse(
+                    $refund['refundConfirmed']
+                );
+
+                $this->assertNull(
+                    $refund['reference']
+                );
+
+                $this->assertNull(
+                    $refund['completedAt']
+                );
+
+                $this->assertTrue(
+                    $refund['simulation']
+                );
+
+                $this->assertFalse(
+                    $refund['commercialPolicyConfirmed']
+                );
+            }
+
+            $this->assertEquals(
+                $before,
+                $this->commercialSnapshot()
+            );
+
+            foreach (
+                $inventoryReferences as $inventory
+            ) {
+                $this->assertEquals(
+                    $inventory['data'],
+                    $inventory['reference']
+                        ->snapshot()
+                        ->data()
+                );
+            }
+
+        } finally {
+            foreach (
+                $inventoryReferences as $inventory
+            ) {
+                $inventory['reference']->delete();
+            }
+        }
     }
 
     protected function tearDown(): void
