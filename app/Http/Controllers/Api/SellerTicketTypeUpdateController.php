@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\FirestoreTransactionService;
 use DateTimeImmutable;
 use Google\Cloud\Core\Exception\AbortedException;
 use Google\Cloud\Core\Timestamp;
@@ -150,7 +151,8 @@ class SellerTicketTypeUpdateController extends Controller
                 ->collection('audit_logs')
                 ->newDocument();
 
-            $result = $firestore->runTransaction(
+            $result = app(FirestoreTransactionService::class)->run(
+                $firestore,
                 function (Transaction $transaction) use (
                     $userDocument,
                     $eventDocument,
