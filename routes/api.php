@@ -407,3 +407,6 @@ require __DIR__ . '/admin_news.php';
 require __DIR__ . '/admin_support.php';
 
 require __DIR__ . '/admin_activity.php';
+
+// Solicitudes y revision administrativa de devoluciones.
+require __DIR__ . '/refunds.php';
