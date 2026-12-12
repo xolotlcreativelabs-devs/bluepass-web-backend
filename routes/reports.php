@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\SellerDashboardController;
 use App\Http\Controllers\Api\SalesReportController;
 use App\Http\Controllers\Api\InventoryReportController;
 use App\Http\Controllers\Api\AccessReportController;
+use App\Http\Controllers\Api\PanelSalesQueryController;
 use Illuminate\Support\Facades\Route;
 
 // Indicadores y reportes administrativos.
@@ -38,6 +39,27 @@ Route::middleware([
             '/reports/access',
             [AccessReportController::class, 'adminAccess']
         );
+
+        // HU-21: consultas comerciales administrativas.
+        Route::get(
+            '/reports/tickets',
+            [PanelSalesQueryController::class, 'tickets']
+        );
+
+        Route::get(
+            '/reports/tickets/{ticketId}',
+            [PanelSalesQueryController::class, 'ticket']
+        );
+
+        Route::get(
+            '/reports/orders/{orderId}',
+            [PanelSalesQueryController::class, 'order']
+        );
+
+        Route::get(
+            '/reports/orders/{orderId}/receipt',
+            [PanelSalesQueryController::class, 'receipt']
+        );
     });
 
 // Indicadores y reportes propios del vendedor.
@@ -70,5 +92,26 @@ Route::middleware([
         Route::get(
             '/reports/access',
             [AccessReportController::class, 'sellerAccess']
+        );
+
+        // HU-21: consultas de eventos propios.
+        Route::get(
+            '/reports/tickets',
+            [PanelSalesQueryController::class, 'tickets']
+        );
+
+        Route::get(
+            '/reports/tickets/{ticketId}',
+            [PanelSalesQueryController::class, 'ticket']
+        );
+
+        Route::get(
+            '/reports/orders/{orderId}',
+            [PanelSalesQueryController::class, 'order']
+        );
+
+        Route::get(
+            '/reports/orders/{orderId}/receipt',
+            [PanelSalesQueryController::class, 'receipt']
         );
     });
