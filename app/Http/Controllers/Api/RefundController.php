@@ -341,10 +341,6 @@ class RefundController extends Controller
         }
 
         try {
-            $this->refunds->ensureEnabled(
-                $this->firestore
-            );
-
             $result = $operation($uid);
 
             $code = $result['code'] ?? 200;
