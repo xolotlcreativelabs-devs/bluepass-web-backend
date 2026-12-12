@@ -7,6 +7,7 @@ use DateTimeInterface;
 use DateTimeZone;
 use Google\Cloud\Core\Timestamp;
 use Google\Cloud\Firestore\FirestoreClient;
+use Google\Cloud\Firestore\Transaction;
 use Illuminate\Http\Request;
 use InvalidArgumentException;
 use OutOfBoundsException;
@@ -170,7 +171,8 @@ class ReportFilterService
     public function authorizeEvent(
         FirestoreClient $firestore,
         ?string $eventId,
-        ?string $sellerId
+        ?string $sellerId,
+        ?Transaction $transaction = null
     ): void {
         if ($eventId === null) {
             return;
@@ -182,10 +184,13 @@ class ReportFilterService
             );
         }
 
-        $snapshot = $firestore
+        $document = $firestore
             ->collection('events')
-            ->document($eventId)
-            ->snapshot();
+            ->document($eventId);
+
+        $snapshot = $transaction !== null
+            ? $transaction->snapshot($document)
+            : $document->snapshot();
 
         if (!$snapshot->exists()) {
             throw new OutOfBoundsException(

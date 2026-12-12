@@ -6,11 +6,71 @@ use DateTimeImmutable;
 use DateTimeInterface;
 use Google\Cloud\Core\Timestamp;
 use Google\Cloud\Firestore\FirestoreClient;
+use Google\Cloud\Firestore\Transaction;
 use OverflowException;
 
 class SalesReportService
 {
     private const MAX_DOCUMENTS = 10000;
+
+    /**
+     * Preparar el resumen comercial de un pedido autorizado.
+     * El servicio que llama debe comprobar previamente su acceso.
+     */
+    public function describeOrder(
+        FirestoreClient $firestore,
+        string $orderId,
+        array $order,
+        ?Transaction $transaction = null
+    ): array {
+        $now = new DateTimeImmutable();
+
+        $orderStatus = $this->orderStatus(
+            $order,
+            $now
+        );
+
+        $paymentStatus = $this->paymentStatus(
+            $firestore,
+            $orderId,
+            $order,
+            $orderStatus,
+            $now,
+            $transaction
+        );
+
+        $manualReports = new PresentialPaymentReportService();
+        $paymentDetails = null;
+
+        if (
+            $paymentStatus === 'confirmed' &&
+            $manualReports->requiresPaymentRecord($order)
+        ) {
+            $paymentDetails = $manualReports->details(
+                $firestore,
+                $orderId,
+                $order,
+                $transaction
+            );
+
+            if ($paymentDetails === null) {
+                $paymentStatus = 'inconsistent';
+            }
+        }
+
+        $record = $this->formatRecord(
+            $orderId,
+            $order,
+            $orderStatus,
+            $paymentStatus
+        );
+
+        if ($paymentDetails !== null) {
+            $record['paymentDetails'] = $paymentDetails;
+        }
+
+        return $record;
+    }
 
     /**
      * Consultar los pedidos dentro del alcance autorizado.
@@ -492,7 +552,8 @@ class SalesReportService
         string $orderId,
         array $order,
         string $orderStatus,
-        DateTimeImmutable $now
+        DateTimeImmutable $now,
+        ?Transaction $transaction = null
     ): string {
         $reference = $order['paymentReference'] ?? null;
 
@@ -511,12 +572,15 @@ class SalesReportService
             return 'inconsistent';
         }
 
-        $payment = $firestore
+        $document = $firestore
             ->collection('paymentReferences')
             ->document(
                 hash('sha256', $reference)
-            )
-            ->snapshot();
+            );
+
+        $payment = $transaction !== null
+            ? $transaction->snapshot($document)
+            : $document->snapshot();
 
         if (!$payment->exists()) {
             return 'inconsistent';

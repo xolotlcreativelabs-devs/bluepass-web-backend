@@ -6,6 +6,7 @@ use DateTimeImmutable;
 use DateTimeInterface;
 use Google\Cloud\Core\Timestamp;
 use Google\Cloud\Firestore\FirestoreClient;
+use Google\Cloud\Firestore\Transaction;
 
 class PresentialPaymentReportService
 {
@@ -37,7 +38,8 @@ class PresentialPaymentReportService
     public function details(
         FirestoreClient $firestore,
         string $orderId,
-        array $order
+        array $order,
+        ?Transaction $transaction = null
     ): ?array {
         if (!$this->requiresPaymentRecord($order)) {
             return null;
@@ -51,10 +53,13 @@ class PresentialPaymentReportService
             return null;
         }
 
-        $snapshot = $firestore
+        $document = $firestore
             ->collection('payments')
-            ->document($orderId)
-            ->snapshot();
+            ->document($orderId);
+
+        $snapshot = $transaction !== null
+            ? $transaction->snapshot($document)
+            : $document->snapshot();
 
         if (!$snapshot->exists()) {
             return null;
