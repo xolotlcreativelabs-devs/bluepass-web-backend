@@ -415,3 +415,6 @@ require __DIR__ . '/admin_activity.php';
 
 // Solicitudes y revision administrativa de devoluciones.
 require __DIR__ . '/refunds.php';
+
+// Consultas administrativas de resenas.
+require __DIR__ . '/admin_reviews.php';
