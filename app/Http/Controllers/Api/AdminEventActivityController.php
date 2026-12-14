@@ -500,6 +500,7 @@ class AdminEventActivityController extends Controller
             'unpublished',
             'cancelled',
             'hidden',
+            'restored',
             'revoked',
             'reactivated',
             'issued',
