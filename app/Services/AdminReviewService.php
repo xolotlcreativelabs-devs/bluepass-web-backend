@@ -2,8 +2,10 @@
 
 namespace App\Services;
 
+use DateTimeImmutable;
 use Google\Cloud\Firestore\FirestoreClient;
 use RuntimeException;
+use Throwable;
 
 class AdminReviewService
 {
@@ -183,6 +185,7 @@ class AdminReviewService
 
                 if ($sortBy === 'rating') {
                     $comparison = $left <=> $right;
+
                 } elseif (
                     in_array(
                         $sortBy,
@@ -190,10 +193,11 @@ class AdminReviewService
                         true
                     )
                 ) {
-                    $comparison =
-                        (strtotime((string) $left) ?: 0)
-                        <=>
-                        (strtotime((string) $right) ?: 0);
+                    $comparison = $this->compareDates(
+                        $left,
+                        $right
+                    );
+
                 } else {
                     $comparison = strcmp(
                         mb_strtolower((string) $left),
@@ -227,15 +231,14 @@ class AdminReviewService
             $perPage
         );
 
+        // Consultar la ultima moderacion de ambos estados.
         foreach ($items as &$item) {
-            if ($item['status'] === 'hidden') {
-                $history = $this->moderationHistory(
-                    $item['eventId'],
-                    $item['id']
-                );
+            $history = $this->moderationHistory(
+                $item['eventId'],
+                $item['id']
+            );
 
-                $item['moderation'] = $history[0] ?? null;
-            }
+            $item['moderation'] = $history[0] ?? null;
         }
 
         unset($item);
@@ -425,7 +428,11 @@ class AdminReviewService
                 !is_array($data) ||
                 ($data['resourceId'] ?? null) !== $resourceId ||
                 ($data['resourceType'] ?? null) !== 'reviews' ||
-                ($data['action'] ?? null) !== 'hidden' ||
+                !in_array(
+                    $data['action'] ?? null,
+                    ['hidden', 'restored'],
+                    true
+                ) ||
                 ($data['actorRole'] ?? null) !== 'admin' ||
                 ($data['result'] ?? 'success') !== 'success'
             ) {
@@ -443,7 +450,7 @@ class AdminReviewService
             $history[] = [
                 'id' => $document->id(),
 
-                'action' => 'hidden',
+                'action' => $data['action'],
 
                 'resourceType' => 'reviews',
 
@@ -465,6 +472,12 @@ class AdminReviewService
                     $this->eligibility->formatDate(
                         $data['createdAt'] ?? null
                     ),
+
+                // Valor interno para conservar precision temporal.
+                '_sortTimestamp' =>
+                    $this->preciseTimestamp(
+                        $data['createdAt'] ?? null
+                    ),
             ];
         }
 
@@ -472,9 +485,8 @@ class AdminReviewService
             $history,
             static function (array $a, array $b): int {
                 $comparison =
-                    (strtotime($b['createdAt'] ?? '') ?: 0)
-                    <=>
-                    (strtotime($a['createdAt'] ?? '') ?: 0);
+                    $b['_sortTimestamp'] <=>
+                    $a['_sortTimestamp'];
 
                 return $comparison !== 0
                     ? $comparison
@@ -482,7 +494,56 @@ class AdminReviewService
             }
         );
 
+        // No exponer campos internos de ordenamiento.
+        foreach ($history as &$entry) {
+            unset($entry['_sortTimestamp']);
+        }
+
+        unset($entry);
+
         return $history;
+    }
+
+    private function preciseTimestamp(mixed $value): array
+    {
+        if ($value instanceof \Google\Cloud\Core\Timestamp) {
+            $value = $value->get();
+        }
+
+        if ($value instanceof \DateTimeInterface) {
+            return [
+                1,
+                (int) $value->format('U'),
+                (int) $value->format('u'),
+            ];
+        }
+
+        return [0, 0, 0];
+    }
+
+    private function compareDates(
+        mixed $left,
+        mixed $right
+    ): int {
+        try {
+            $leftDate = is_string($left) && $left !== ''
+                ? new DateTimeImmutable($left)
+                : null;
+
+            $rightDate = is_string($right) && $right !== ''
+                ? new DateTimeImmutable($right)
+                : null;
+
+            return $this->preciseTimestamp($leftDate)
+                <=>
+                $this->preciseTimestamp($rightDate);
+
+        } catch (Throwable) {
+            return strcmp(
+                (string) $left,
+                (string) $right
+            );
+        }
     }
 
     private function getEvent(string $eventId): ?array

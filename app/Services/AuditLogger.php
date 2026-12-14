@@ -10,7 +10,7 @@ use Throwable;
 class AuditLogger
 {
     /**
-     * Preparar los datos de un registro de auditoría.
+     * Preparar los datos de un registro de auditoria.
      */
     public function prepare(
         string $action,
@@ -35,8 +35,11 @@ class AuditLogger
             'created',
             'updated',
             'published',
-            'unpublished', 'archived', 'cancelled',
+            'unpublished',
+            'archived',
+            'cancelled',
             'hidden',
+            'restored',
             'revoked',
         ], true)) {
             return null;
@@ -78,18 +81,42 @@ class AuditLogger
             return null;
         }
 
-        // Restringir las acciones sobre reseñas.
+        // La restauracion corresponde exclusivamente a resenas.
         if (
-            $resourceType === 'reviews' &&
+            $action === 'restored' &&
             (
+                $resourceType !== 'reviews' ||
                 $actorRole !== 'admin' ||
-                $action !== 'hidden'
+                $changedFields !== ['status'] ||
+                preg_match(
+                    '/\A[A-Za-z0-9_-]{1,128}:[A-Za-z0-9_-]{1,128}\z/',
+                    $resourceId
+                ) !== 1 ||
+                preg_match(
+                    '/\A[A-Za-z0-9_-]{1,128}\z/',
+                    $actorId
+                ) !== 1
             )
         ) {
             return null;
         }
 
-        // Restringir la administración de usuarios.
+        // Restringir las acciones sobre resenas.
+        if (
+            $resourceType === 'reviews' &&
+            (
+                $actorRole !== 'admin' ||
+                !in_array(
+                    $action,
+                    ['hidden', 'restored'],
+                    true
+                )
+            )
+        ) {
+            return null;
+        }
+
+        // Restringir la administracion de usuarios.
         if (
             $resourceType === 'users' &&
             (
@@ -115,7 +142,7 @@ class AuditLogger
             return null;
         }
 
-        // El vendedor únicamente puede registrar
+        // El vendedor unicamente puede registrar
         // modificaciones de su propio perfil.
         if ($resourceType === 'sellerProfiles') {
             if (
@@ -218,7 +245,7 @@ class AuditLogger
     }
 
     /**
-     * Preparar la auditoría del perfil de un vendedor.
+     * Preparar la auditoria del ciclo de vida de una cuenta.
      */
     public function prepareAccountLifecycle(
         string $action,
@@ -253,6 +280,9 @@ class AuditLogger
         ];
     }
 
+    /**
+     * Preparar la auditoria del perfil de un vendedor.
+     */
     public function prepareSellerProfile(
         string $sellerId,
         string $actorId
@@ -268,7 +298,7 @@ class AuditLogger
     }
 
     /**
-     * Preparar la auditoría de una asignación de personal.
+     * Preparar la auditoria de una asignacion de personal.
      */
     public function prepareStaffAssignment(
         string $action,
@@ -319,7 +349,7 @@ class AuditLogger
     }
 
     /**
-     * Registrar una auditoría independiente.
+     * Registrar una auditoria independiente.
      */
     public function record(
         FirestoreClient $firestore,

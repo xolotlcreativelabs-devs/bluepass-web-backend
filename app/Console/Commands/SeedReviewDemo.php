@@ -496,15 +496,6 @@ class SeedReviewDemo extends Command
             );
         }
 
-        if (
-            isset($expected['rating']) &&
-            ($expected['status'] ?? null) === 'hidden' &&
-            ($data['status'] ?? null) !== 'hidden'
-        ) {
-            throw new DomainException(
-                'Una resena inicialmente oculta presenta un estado inconsistente.'
-            );
-        }
 
         if (
             isset($expected['resourceType']) &&
