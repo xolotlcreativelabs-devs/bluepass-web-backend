@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\PresentialBuyerService;
 use Google\Cloud\Firestore\FirestoreClient;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -22,7 +23,8 @@ class AuthController extends Controller
     ];
 
     /**
-     * Validar el inicio de sesión de un usuario registrado.
+     * Validar el inicio de sesion mediante Firebase.
+     * Compatible con correo, contrasena y Google.
      */
     public function session(
         Request $request,
@@ -34,90 +36,171 @@ class AuthController extends Controller
         ]);
 
         try {
-            // Verificar el token y su revocación.
             try {
                 $verifiedToken = $auth->verifyIdToken(
                     $data['idToken'],
                     true
                 );
+
             } catch (
                 FailedToVerifyToken |
                 RevokedIdToken $e
             ) {
-                return response()->json([
+                return $this->respond([
                     'message' => 'Token de autenticación inválido, expirado o revocado.',
                 ], 401);
             }
 
-            // Obtener el UID directamente del token.
-            $uid = $verifiedToken->claims()->get('sub');
+            $claims = $verifiedToken->claims();
 
-            if (!is_string($uid) || $uid === '') {
-                return response()->json([
+            // Identidad obtenida exclusivamente del token.
+            $uid = $claims->get('sub');
+
+            if (
+                !is_string($uid) ||
+                preg_match(
+                    '/\A[A-Za-z0-9_-]{1,128}\z/',
+                    $uid
+                ) !== 1
+            ) {
+                return $this->respond([
                     'message' => 'No se pudo identificar al usuario.',
                 ], 401);
             }
 
-            // Consultar la cuenta en Firebase Authentication.
+            // Impedir el acceso mediante identidades internas.
+            if (PresentialBuyerService::isInternalId($uid)) {
+                return $this->respond([
+                    'message' => 'Identidad no autorizada.',
+                ], 403);
+            }
+
+            // Consultar el proveedor del token verificado.
+            $firebaseClaims = $claims->get(
+                'firebase',
+                []
+            );
+
+            $provider = is_array($firebaseClaims)
+                ? ($firebaseClaims['sign_in_provider'] ?? null)
+                : null;
+
+            $isGoogle = $provider === 'google.com';
+
+            // Consultar la cuenta real de Firebase Authentication.
             $firebaseUser = $auth->getUser($uid);
 
             if ($firebaseUser->disabled) {
-                return response()->json([
+                return $this->respond([
                     'message' => 'La cuenta está deshabilitada.',
                 ], 403);
             }
 
-            // Exigir la verificación del correo electrónico.
             if (!$firebaseUser->emailVerified) {
-                return response()->json([
+                return $this->respond([
                     'message' => 'Debes verificar tu correo electrónico.',
                 ], 403);
             }
 
             $email = $firebaseUser->email;
 
-            if (!is_string($email) || $email === '') {
-                return response()->json([
+            if (
+                !is_string($email) ||
+                $email === ''
+            ) {
+                return $this->respond([
                     'message' => 'La cuenta no tiene un correo válido.',
                 ], 422);
             }
 
-            // Consultar el perfil existente en Firestore.
+            if (
+                $isGoogle &&
+                filter_var(
+                    $email,
+                    FILTER_VALIDATE_EMAIL
+                ) === false
+            ) {
+                return $this->respond([
+                    'message' => 'La cuenta no tiene un correo válido.',
+                ], 422);
+            }
+
+            // Consultar el perfil usando el UID.
             $snapshot = $firestore
                 ->collection('users')
                 ->document($uid)
                 ->snapshot();
 
-            // El inicio de sesión no debe crear usuarios.
             if (!$snapshot->exists()) {
-                return response()->json([
-                    'message' => 'No existe un perfil registrado en BluePass.',
+                // Mantener el comportamiento anterior
+                // para correo y contrasena.
+                if (!$isGoogle) {
+                    return $this->respond([
+                        'message' => 'No existe un perfil registrado en BluePass.',
+                    ], 404);
+                }
+
+                // Google autenticado, pero sin perfil BluePass.
+                // No crear perfiles automaticamente.
+                $name = $firebaseUser->displayName;
+
+                $name = is_string($name)
+                    ? trim($name)
+                    : '';
+
+                if (mb_strlen($name) > 100) {
+                    $name = mb_substr(
+                        $name,
+                        0,
+                        100
+                    );
+                }
+
+                if (mb_strlen($name) < 2) {
+                    $name = '';
+                }
+
+                return $this->respond([
+                    'message' => 'Completa tu registro en BluePass.',
+                    'code' => 'REGISTRATION_REQUIRED',
+                    'registrationRequired' => true,
+                    'provider' => 'google.com',
+                    'registrationData' => [
+                        'name' => $name,
+                        'email' => $email,
+                        'emailVerified' => true,
+                    ],
                 ], 404);
             }
 
             $profile = $snapshot->data();
 
             if (!is_array($profile)) {
-                return response()->json([
+                return $this->respond([
                     'message' => 'No fue posible obtener el perfil.',
                 ], 500);
             }
 
-            // Comprobar la identidad del perfil.
-            if (($profile['authSubject'] ?? null) !== $uid) {
-                return response()->json([
+            // Verificar que el perfil corresponda al UID.
+            if (
+                ($profile['authSubject'] ?? null)
+                    !== $uid
+            ) {
+                return $this->respond([
                     'message' => 'El perfil no coincide con la identidad.',
                 ], 403);
             }
 
-            // Permitir únicamente cuentas activas.
-            if (($profile['status'] ?? null) !== 'active') {
-                return response()->json([
+            // Respetar suspensiones y estados administrativos.
+            if (
+                ($profile['status'] ?? null)
+                    !== 'active'
+            ) {
+                return $this->respond([
                     'message' => 'La cuenta no está activa.',
                 ], 403);
             }
 
-            // Validar el rol registrado en Firestore.
             $role = $profile['role'] ?? null;
 
             if (
@@ -128,25 +211,24 @@ class AuthController extends Controller
                     true
                 )
             ) {
-                return response()->json([
+                return $this->respond([
                     'message' => 'El usuario no tiene un rol válido.',
                 ], 403);
             }
 
-            // Comprobar los datos básicos del perfil.
             if (
                 !is_string($profile['name'] ?? null) ||
                 !is_string($profile['email'] ?? null) ||
                 trim($profile['name']) === '' ||
                 trim($profile['email']) === ''
             ) {
-                return response()->json([
+                return $this->respond([
                     'message' => 'El perfil del usuario está incompleto.',
                 ], 409);
             }
 
-            // Devolver exclusivamente los datos autorizados.
-            return response()->json([
+            // Mantener el contrato de inicio de sesion existente.
+            return $this->respond([
                 'message' => 'Identidad verificada correctamente.',
                 'user' => [
                     'id' => $uid,
@@ -155,26 +237,24 @@ class AuthController extends Controller
                     'role' => $role,
                     'status' => $profile['status'],
                 ],
-            ], 200)->header(
-                'Cache-Control',
-                'private, no-store'
-            );
+            ], 200);
 
         } catch (Throwable $e) {
-            Log::error('Error de autenticación BluePass', [
-                'exception' => get_class($e),
-            ]);
+            Log::error(
+                'Error de autenticación BluePass',
+                [
+                    'exception' => get_class($e),
+                ]
+            );
 
-            return response()->json([
+            return $this->respond([
                 'message' => 'No fue posible procesar la autenticación.',
             ], 500);
         }
     }
 
     /**
-     * Revocar los tokens de actualización del usuario autenticado.
-     *
-     * Esta operación afecta a todas sus sesiones.
+     * Revocar los tokens de actualizacion.
      */
     public function logout(
         Request $request,
@@ -185,12 +265,12 @@ class AuthController extends Controller
         ]);
 
         try {
-            // Verificar el token y su revocación.
             try {
                 $verifiedToken = $auth->verifyIdToken(
                     $data['idToken'],
                     true
                 );
+
             } catch (
                 FailedToVerifyToken |
                 RevokedIdToken $e
@@ -200,16 +280,19 @@ class AuthController extends Controller
                 ], 401);
             }
 
-            // Obtener el UID directamente del token verificado.
-            $uid = $verifiedToken->claims()->get('sub');
+            $uid = $verifiedToken
+                ->claims()
+                ->get('sub');
 
-            if (!is_string($uid) || $uid === '') {
+            if (
+                !is_string($uid) ||
+                $uid === ''
+            ) {
                 return response()->json([
                     'message' => 'No se pudo identificar al usuario.',
                 ], 401);
             }
 
-            // Revocar las sesiones de Firebase.
             $auth->revokeRefreshTokens($uid);
 
             return response()->json([
@@ -217,13 +300,28 @@ class AuthController extends Controller
             ], 200);
 
         } catch (Throwable $e) {
-            Log::error('Error al cerrar sesiones de BluePass', [
-                'exception' => get_class($e),
-            ]);
+            Log::error(
+                'Error al cerrar sesiones de BluePass',
+                [
+                    'exception' => get_class($e),
+                ]
+            );
 
             return response()->json([
                 'message' => 'No fue posible cerrar las sesiones.',
             ], 500);
         }
+    }
+
+    private function respond(
+        array $data,
+        int $status
+    ): JsonResponse {
+        return response()
+            ->json($data, $status)
+            ->header(
+                'Cache-Control',
+                'private, no-store'
+            );
     }
 }
