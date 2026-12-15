@@ -166,6 +166,20 @@ class TicketReservationConcurrencyTest extends TestCase
         $ticketDocument = Mockery::mock(DocumentReference::class);
         $reservations = Mockery::mock(CollectionReference::class);
 
+        $userDocument->shouldReceive('path')
+            ->andReturnUsing(
+                fn (): string =>
+                    'users/' . $this->currentUserId
+            );
+
+        $eventDocument->shouldReceive('path')
+            ->andReturn('events/evento-prueba');
+
+        $ticketDocument->shouldReceive('path')
+            ->andReturn(
+                'events/evento-prueba/ticketTypes/general'
+            );
+
         $firestore->shouldReceive('collection')
             ->times($requests)
             ->with('users')
@@ -243,10 +257,8 @@ class TicketReservationConcurrencyTest extends TestCase
 
         $userSnapshot = Mockery::mock(DocumentSnapshot::class);
 
-        $transaction->shouldReceive('snapshot')
-            ->once()
-            ->with($references['userDocument'])
-            ->andReturn($userSnapshot);
+        $userSnapshot->shouldReceive('reference')
+            ->andReturn($references['userDocument']);
 
         $userSnapshot->shouldReceive('exists')
             ->once()
@@ -270,15 +282,27 @@ class TicketReservationConcurrencyTest extends TestCase
 
         $now = new DateTimeImmutable();
 
-        $transaction->shouldReceive('snapshot')
-            ->once()
-            ->with($references['eventDocument'])
-            ->andReturn($eventSnapshot);
+        $eventSnapshot->shouldReceive('reference')
+            ->andReturn($references['eventDocument']);
 
-        $transaction->shouldReceive('snapshot')
+        $ticketSnapshot->shouldReceive('reference')
+            ->andReturn($references['ticketDocument']);
+
+        // Cada intento debe consultar el inventario actualizado.
+        $transaction->shouldReceive('documents')
             ->once()
-            ->with($references['ticketDocument'])
-            ->andReturn($ticketSnapshot);
+            ->with([
+                $references['userDocument'],
+                $references['eventDocument'],
+                $references['ticketDocument'],
+            ])
+            ->andReturn([
+                $ticketSnapshot,
+                $eventSnapshot,
+                $userSnapshot,
+            ]);
+
+        $transaction->shouldNotReceive('snapshot');
 
         $eventSnapshot->shouldReceive('exists')
             ->once()

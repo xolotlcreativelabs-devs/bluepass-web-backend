@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\PublicImageDownloadService;
 use Google\Cloud\Firestore\FirestoreClient;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Response;
@@ -114,18 +115,22 @@ class PublicEventImageController extends Controller
                 ], 404);
             }
 
-            $object = $storage
-                ->getBucket()
-                ->object($image['path']);
+            $contents = app(PublicImageDownloadService::class)
+                ->download(
+                    $storage,
+                    'event_images',
+                    $image['path'],
+                    $image['mimeType']
+                );
 
-            if (!$object->exists()) {
+            if ($contents === null) {
                 return response()->json([
                     'message' => 'La imagen no existe.',
                 ], 404);
             }
 
             return response(
-                $object->downloadAsString(),
+                $contents,
                 200,
                 [
                     'Content-Type' => $image['mimeType'],

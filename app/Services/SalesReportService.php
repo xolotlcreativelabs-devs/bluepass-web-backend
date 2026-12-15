@@ -199,155 +199,171 @@ class SalesReportService
 
         $scanned = 0;
 
-        foreach ($documents as $document) {
-            if (!$document->exists()) {
-                continue;
-            }
-
-            $scanned++;
-
-            if ($scanned > self::MAX_DOCUMENTS) {
-                throw new OverflowException(
-                    'El reporte supera el limite permitido.'
-                );
-            }
-
-            $order = $document->data();
-
-            if (!is_array($order)) {
-                continue;
-            }
-
-            // Comprobar nuevamente el evento solicitado.
-            if (!$filterService->matchesEventId(
-                $order['eventId'] ?? null,
-                $filters
-            )) {
-                continue;
-            }
-
-            // Mantener la restriccion por vendedor.
-            if (
-                $sellerId !== null &&
-                !$this->belongsToSeller(
-                    $firestore,
-                    $order,
-                    $sellerId,
-                    $eventCache
-                )
-            ) {
-                continue;
-            }
-
-            // Los pedidos se filtran por su fecha de creacion.
-            if (
-                $type === 'orders' &&
-                !$filterService->matchesTimestamp(
-                    $order['createdAt'] ?? null,
-                    $filters
-                )
-            ) {
-                continue;
-            }
-
-            $orderStatus = $this->orderStatus(
-                $order,
-                $now
-            );
-
-            $paymentStatus = $this->paymentStatus(
+        foreach (
+            $this->orderBatches($documents, $scanned)
+            as $batch
+        ) {
+            $this->preloadReportEvents(
                 $firestore,
-                $document->id(),
-                $order,
-                $orderStatus,
+                $batch,
+                $sellerId,
+                $filters,
+                $filterService,
+                $eventCache
+            );
+
+            $paymentSnapshots = $this->preloadReportPayments(
+                $firestore,
+                $batch,
+                $sellerId,
+                $type,
+                $filters,
+                $filterService,
+                $eventCache,
                 $now
             );
 
-            // Comprobar los nuevos registros de cobro manual.
-            $paymentDetails = null;
+            foreach ($batch as $document) {
 
-            if (
-                $paymentStatus === 'confirmed' &&
-                $manualPaymentReports->requiresPaymentRecord($order)
-            ) {
-                $paymentDetails = $manualPaymentReports->details(
+                $order = $document->data();
+
+                if (!is_array($order)) {
+                    continue;
+                }
+
+                // Comprobar nuevamente el evento solicitado.
+                if (!$filterService->matchesEventId(
+                    $order['eventId'] ?? null,
+                    $filters
+                )) {
+                    continue;
+                }
+
+                // Mantener la restriccion por vendedor.
+                if (
+                    $sellerId !== null &&
+                    !$this->belongsToSeller(
+                        $firestore,
+                        $order,
+                        $sellerId,
+                        $eventCache
+                    )
+                ) {
+                    continue;
+                }
+
+                // Los pedidos se filtran por su fecha de creacion.
+                if (
+                    $type === 'orders' &&
+                    !$filterService->matchesTimestamp(
+                        $order['createdAt'] ?? null,
+                        $filters
+                    )
+                ) {
+                    continue;
+                }
+
+                $orderStatus = $this->orderStatus(
+                    $order,
+                    $now
+                );
+
+                $paymentStatus = $this->paymentStatus(
                     $firestore,
                     $document->id(),
-                    $order
-                );
-
-                if ($paymentDetails === null) {
-                    $paymentStatus = 'inconsistent';
-                }
-            }
-
-            // Los pagos utilizan la fecha correspondiente
-            // segun la evidencia registrada.
-            if (
-                $type === 'payments' &&
-                !$this->matchesPaymentPeriod(
                     $order,
-                    $paymentStatus,
-                    $filters,
-                    $filterService,
-                    $now
-                )
-            ) {
-                continue;
-            }
+                    $orderStatus,
+                    $now,
+                    null,
+                    $paymentSnapshots
+                );
 
-            $currentStatus = $type === 'orders'
-                ? $orderStatus
-                : $paymentStatus;
+                // Comprobar los nuevos registros de cobro manual.
+                $paymentDetails = null;
 
-            // El resumen incluye todo el evento y periodo
-            // autorizados, independientemente de la paginacion.
-            $summary['total']++;
-
-            $summary['byStatus'][$currentStatus]++;
-
-            if ($paymentStatus === 'confirmed') {
-                $summary['confirmedOrders']++;
-
-                $summary['confirmedTicketQuantity'] =
-                    $this->safeAdd(
-                        $summary['confirmedTicketQuantity'],
-                        $order['quantity']
+                if (
+                    $paymentStatus === 'confirmed' &&
+                    $manualPaymentReports->requiresPaymentRecord($order)
+                ) {
+                    $paymentDetails = $manualPaymentReports->details(
+                        $firestore,
+                        $document->id(),
+                        $order
                     );
 
-                foreach (['subtotal', 'fees'] as $field) {
-                    $summary[$field] = $this->safeAdd(
-                        $summary[$field],
-                        $order[$field]
+                    if ($paymentDetails === null) {
+                        $paymentStatus = 'inconsistent';
+                    }
+                }
+
+                // Los pagos utilizan la fecha correspondiente
+                // segun la evidencia registrada.
+                if (
+                    $type === 'payments' &&
+                    !$this->matchesPaymentPeriod(
+                        $order,
+                        $paymentStatus,
+                        $filters,
+                        $filterService,
+                        $now
+                    )
+                ) {
+                    continue;
+                }
+
+                $currentStatus = $type === 'orders'
+                    ? $orderStatus
+                    : $paymentStatus;
+
+                // El resumen incluye todo el evento y periodo
+                // autorizados, independientemente de la paginacion.
+                $summary['total']++;
+
+                $summary['byStatus'][$currentStatus]++;
+
+                if ($paymentStatus === 'confirmed') {
+                    $summary['confirmedOrders']++;
+
+                    $summary['confirmedTicketQuantity'] =
+                        $this->safeAdd(
+                            $summary['confirmedTicketQuantity'],
+                            $order['quantity']
+                        );
+
+                    foreach (['subtotal', 'fees'] as $field) {
+                        $summary[$field] = $this->safeAdd(
+                            $summary[$field],
+                            $order[$field]
+                        );
+                    }
+
+                    $summary['totalAmount'] = $this->safeAdd(
+                        $summary['totalAmount'],
+                        $order['total']
                     );
                 }
 
-                $summary['totalAmount'] = $this->safeAdd(
-                    $summary['totalAmount'],
-                    $order['total']
+                // El filtro de estado afecta solamente la lista.
+                if (
+                    $status !== null &&
+                    $currentStatus !== $status
+                ) {
+                    continue;
+                }
+
+                $record = $this->formatRecord(
+                    $document->id(),
+                    $order,
+                    $orderStatus,
+                    $paymentStatus
                 );
+
+                if ($paymentDetails !== null) {
+                    $record['paymentDetails'] = $paymentDetails;
+                }
+
+                $records[] = $record;
             }
-
-            // El filtro de estado afecta solamente la lista.
-            if (
-                $status !== null &&
-                $currentStatus !== $status
-            ) {
-                continue;
-            }
-
-            $record = $this->formatRecord(
-                $document->id(),
-                $order,
-                $orderStatus,
-                $paymentStatus
-            );
-
-            if ($paymentDetails !== null) {
-                $record['paymentDetails'] = $paymentDetails;
-            }
-
-            $records[] = $record;
         }
 
         // Volver a comprobar la autorizacion del evento.
@@ -476,6 +492,202 @@ class SalesReportService
     /**
      * Comprobar la propiedad del pedido y su evento.
      */
+    /**
+     * Procesar documentos en lotes limitados.
+     */
+    private function orderBatches(
+        iterable $documents,
+        int &$scanned
+    ): iterable {
+        $batch = [];
+
+        foreach ($documents as $document) {
+            if (!$document->exists()) {
+                continue;
+            }
+
+            $scanned++;
+
+            if ($scanned > self::MAX_DOCUMENTS) {
+                throw new OverflowException(
+                    'El reporte supera el limite permitido.'
+                );
+            }
+
+            $batch[] = $document;
+
+            if (count($batch) === 100) {
+                yield $batch;
+
+                $batch = [];
+            }
+        }
+
+        if ($batch !== []) {
+            yield $batch;
+        }
+    }
+
+    /**
+     * Consultar eventos asociados dentro del alcance
+     * del vendedor autenticado.
+     */
+    private function preloadReportEvents(
+        FirestoreClient $firestore,
+        array $batch,
+        ?string $sellerId,
+        array $filters,
+        ReportFilterService $filterService,
+        array &$eventCache
+    ): void {
+        if ($sellerId === null) {
+            return;
+        }
+
+        $references = [];
+        $collection = null;
+
+        foreach ($batch as $document) {
+            $order = $document->data();
+
+            if (!is_array($order)) {
+                continue;
+            }
+
+            if (
+                ($order['sellerId'] ?? null) !== $sellerId
+            ) {
+                continue;
+            }
+
+            $eventId = $order['eventId'] ?? null;
+
+            if (!$this->validId($eventId)) {
+                continue;
+            }
+
+            if (!$filterService->matchesEventId(
+                $eventId,
+                $filters
+            )) {
+                continue;
+            }
+
+            if (
+                array_key_exists($eventId, $eventCache) ||
+                array_key_exists($eventId, $references)
+            ) {
+                continue;
+            }
+
+            $collection ??= $firestore->collection('events');
+
+            $references[$eventId] = $collection
+                ->document($eventId);
+        }
+
+        if ($references === []) {
+            return;
+        }
+
+        $snapshots = (new FirestoreBatchReadService())
+            ->query($firestore, $references);
+
+        foreach ($snapshots as $eventId => $snapshot) {
+            $event = $snapshot->exists()
+                ? $snapshot->data()
+                : null;
+
+            $eventCache[$eventId] =
+                is_array($event) &&
+                ($event['sellerId'] ?? null) === $sellerId;
+        }
+    }
+
+    /**
+     * Consultar exclusivamente referencias de pago
+     * de pedidos previamente autorizados.
+     */
+    private function preloadReportPayments(
+        FirestoreClient $firestore,
+        array $batch,
+        ?string $sellerId,
+        string $type,
+        array $filters,
+        ReportFilterService $filterService,
+        array &$eventCache,
+        DateTimeImmutable $now
+    ): array {
+        $references = [];
+        $collection = null;
+
+        foreach ($batch as $document) {
+            $order = $document->data();
+
+            if (!is_array($order)) {
+                continue;
+            }
+
+            if (!$filterService->matchesEventId(
+                $order['eventId'] ?? null,
+                $filters
+            )) {
+                continue;
+            }
+
+            if (
+                $sellerId !== null &&
+                !$this->belongsToSeller(
+                    $firestore,
+                    $order,
+                    $sellerId,
+                    $eventCache
+                )
+            ) {
+                continue;
+            }
+
+            if (
+                $type === 'orders' &&
+                !$filterService->matchesTimestamp(
+                    $order['createdAt'] ?? null,
+                    $filters
+                )
+            ) {
+                continue;
+            }
+
+            if (!$this->validPaidOrder($order, $now)) {
+                continue;
+            }
+
+            $referenceId = hash(
+                'sha256',
+                $order['paymentReference']
+            );
+
+            if (array_key_exists(
+                $referenceId,
+                $references
+            )) {
+                continue;
+            }
+
+            $collection ??= $firestore
+                ->collection('paymentReferences');
+
+            $references[$referenceId] = $collection
+                ->document($referenceId);
+        }
+
+        if ($references === []) {
+            return [];
+        }
+
+        return (new FirestoreBatchReadService())
+            ->query($firestore, $references);
+    }
+
     private function belongsToSeller(
         FirestoreClient $firestore,
         array $order,
@@ -553,7 +765,8 @@ class SalesReportService
         array $order,
         string $orderStatus,
         DateTimeImmutable $now,
-        ?Transaction $transaction = null
+        ?Transaction $transaction = null,
+        ?array $paymentSnapshots = null
     ): string {
         $reference = $order['paymentReference'] ?? null;
 
@@ -572,15 +785,29 @@ class SalesReportService
             return 'inconsistent';
         }
 
-        $document = $firestore
-            ->collection('paymentReferences')
-            ->document(
-                hash('sha256', $reference)
-            );
+        $referenceId = hash('sha256', $reference);
 
-        $payment = $transaction !== null
-            ? $transaction->snapshot($document)
-            : $document->snapshot();
+        if ($paymentSnapshots !== null && $transaction === null) {
+            if (!array_key_exists(
+                $referenceId,
+                $paymentSnapshots
+            )) {
+                throw new \RuntimeException(
+                    'No se encontro la referencia consultada.'
+                );
+            }
+
+            $payment = $paymentSnapshots[$referenceId];
+
+        } else {
+            $document = $firestore
+                ->collection('paymentReferences')
+                ->document($referenceId);
+
+            $payment = $transaction !== null
+                ? $transaction->snapshot($document)
+                : $document->snapshot();
+        }
 
         if (!$payment->exists()) {
             return 'inconsistent';

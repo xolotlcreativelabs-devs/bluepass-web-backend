@@ -217,17 +217,16 @@ class TicketReservationController extends Controller
                     $uid
                 ): array {
                     // Leer todos los documentos antes de escribir.
-                    $userSnapshot = $transaction->snapshot(
-                        $userDocument
-                    );
+                    $snapshots = (new \App\Services\FirestoreBatchReadService())
+                        ->transaction($transaction, [
+                            'user' => $userDocument,
+                            'event' => $eventDocument,
+                            'ticket' => $ticketDocument,
+                        ]);
 
-                    $eventSnapshot = $transaction->snapshot(
-                        $eventDocument
-                    );
-
-                    $ticketSnapshot = $transaction->snapshot(
-                        $ticketDocument
-                    );
+                    $userSnapshot = $snapshots['user'];
+                    $eventSnapshot = $snapshots['event'];
+                    $ticketSnapshot = $snapshots['ticket'];
 
                     // Comprobar la cuenta dentro de la transaccion.
                     if (!$userSnapshot->exists()) {

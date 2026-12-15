@@ -151,12 +151,27 @@ class AccessReportService
                 ->collection('tickets')
                 ->where('eventId', '=', $eventId);
 
-            foreach (
+            $ticketSnapshots = iterator_to_array(
                 $this->documents(
                     $ticketQuery,
                     $scanned
-                ) as $ticketSnapshot
-            ) {
+                ),
+                false
+            );
+
+            foreach (array_chunk($ticketSnapshots, 100) as $batch) {
+                $this->preloadRelatedOrders(
+                    $firestore,
+                    $batch,
+                    $types,
+                    $eventId,
+                    $eventOwner,
+                    $orderCache,
+                    $scanned
+                );
+            }
+
+            foreach ($ticketSnapshots as $ticketSnapshot) {
                 $ticket = $ticketSnapshot->data();
 
                 $ticketId = $ticketSnapshot->id();
@@ -364,6 +379,85 @@ class AccessReportService
     /**
      * Clasificar un boleto segun sus datos registrados.
      */
+    /**
+     * Recuperar pedidos relacionados mediante lecturas
+     * agrupadas exclusivamente durante el reporte actual.
+     */
+    private function preloadRelatedOrders(
+        FirestoreClient $firestore,
+        array $tickets,
+        array $types,
+        string $eventId,
+        mixed $eventOwner,
+        array &$orderCache,
+        int &$scanned
+    ): void {
+        $references = [];
+        $collection = null;
+
+        foreach ($tickets as $snapshot) {
+            $ticket = $snapshot->data();
+
+            if (!is_array($ticket)) {
+                continue;
+            }
+
+            $orderId = $ticket['orderId'] ?? null;
+            $userId = $ticket['userId'] ?? null;
+            $typeId = $ticket['ticketTypeId'] ?? null;
+            $position = $ticket['position'] ?? null;
+
+            if (
+                !$this->validId($snapshot->id()) ||
+                !$this->validId($eventOwner) ||
+                !$this->validId($orderId) ||
+                !$this->validId($userId) ||
+                !$this->validId($typeId) ||
+                !isset($types[$typeId]) ||
+                ($ticket['eventId'] ?? null) !== $eventId ||
+                !is_int($position) ||
+                $position < 1 ||
+                $position > 10
+            ) {
+                continue;
+            }
+
+            if (
+                array_key_exists('sellerId', $ticket) &&
+                $ticket['sellerId'] !== $eventOwner
+            ) {
+                continue;
+            }
+
+            if (
+                array_key_exists($orderId, $orderCache) ||
+                array_key_exists($orderId, $references)
+            ) {
+                continue;
+            }
+
+            $this->registerRead($scanned);
+
+            $collection ??= $firestore->collection('orders');
+
+            $references[$orderId] = $collection
+                ->document($orderId);
+        }
+
+        if ($references === []) {
+            return;
+        }
+
+        $snapshots = (new FirestoreBatchReadService())
+            ->query($firestore, $references);
+
+        foreach ($snapshots as $orderId => $snapshot) {
+            $orderCache[$orderId] = $snapshot->exists()
+                ? $snapshot->data()
+                : null;
+        }
+    }
+
     private function classifyTicket(
         FirestoreClient $firestore,
         string $ticketId,

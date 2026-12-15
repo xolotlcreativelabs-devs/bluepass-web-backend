@@ -85,19 +85,26 @@ class MultiTicketReservationService
                         $totalQuantity
                     ): array {
                         // Leer todos los datos antes de escribir.
-                        $userSnapshot = $transaction->snapshot(
-                            $userDocument
-                        );
+                        $references = [
+                            'user' => $userDocument,
+                            'event' => $eventDocument,
+                        ];
 
-                        $eventSnapshot = $transaction->snapshot(
-                            $eventDocument
-                        );
+                        foreach ($ticketDocuments as $typeId => $document) {
+                            $references['ticket:' . $typeId] = $document;
+                        }
+
+                        $snapshots = (new FirestoreBatchReadService())
+                            ->transaction($transaction, $references);
+
+                        $userSnapshot = $snapshots['user'];
+                        $eventSnapshot = $snapshots['event'];
 
                         $ticketSnapshots = [];
 
                         foreach ($ticketDocuments as $typeId => $document) {
                             $ticketSnapshots[$typeId] =
-                                $transaction->snapshot($document);
+                                $snapshots['ticket:' . $typeId];
                         }
 
                         // Una cuenta en eliminacion no puede reservar.

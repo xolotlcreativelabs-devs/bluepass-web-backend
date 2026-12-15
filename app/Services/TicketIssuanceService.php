@@ -253,13 +253,14 @@ class TicketIssuanceService
         string $paymentReference
     ): array {
         // Leer los documentos antes de escribir.
-        $orderSnapshot = $transaction->snapshot(
-            $orderDocument
-        );
+        $snapshots = (new FirestoreBatchReadService())
+            ->transaction($transaction, [
+                'order' => $orderDocument,
+                'payment' => $paymentDocument,
+            ]);
 
-        $paymentSnapshot = $transaction->snapshot(
-            $paymentDocument
-        );
+        $orderSnapshot = $snapshots['order'];
+        $paymentSnapshot = $snapshots['payment'];
 
         if (!$orderSnapshot->exists()) {
             throw new RuntimeException(
@@ -387,13 +388,14 @@ class TicketIssuanceService
             ->collection('ticketTypes')
             ->document($ticketTypeId);
 
-        $reservationSnapshot = $transaction->snapshot(
-            $reservationDocument
-        );
+        $snapshots = (new FirestoreBatchReadService())
+            ->transaction($transaction, [
+                'reservation' => $reservationDocument,
+                'inventory' => $inventoryDocument,
+            ]);
 
-        $inventorySnapshot = $transaction->snapshot(
-            $inventoryDocument
-        );
+        $reservationSnapshot = $snapshots['reservation'];
+        $inventorySnapshot = $snapshots['inventory'];
 
         if (
             !$reservationSnapshot->exists() ||
@@ -444,23 +446,32 @@ class TicketIssuanceService
                 $quantity
             );
 
-        $ticketDocuments = [];
+        // Consultar todos los identificadores dentro
+        // de la misma transaccion antes de emitir boletos.
+        $ticketReferences = [];
 
-        // Consultar los boletos antes de escribir.
-        foreach ($ticketIds as $position => $ticketId) {
-            $document = $this->firestore
+        foreach ($ticketIds as $ticketId) {
+            $ticketReferences[$ticketId] = $this->firestore
                 ->collection('tickets')
                 ->document($ticketId);
+        }
 
-            $snapshot = $transaction->snapshot(
-                $document
-            );
+        $ticketSnapshots = (new FirestoreBatchReadService())
+            ->transaction($transaction, $ticketReferences);
 
+        foreach ($ticketSnapshots as $snapshot) {
             if ($snapshot->exists()) {
                 throw new RuntimeException(
                     'Ya existe un boleto para este pedido.'
                 );
             }
+        }
+
+        $ticketDocuments = [];
+
+        // Consultar los boletos antes de escribir.
+        foreach ($ticketIds as $position => $ticketId) {
+            $document = $ticketReferences[$ticketId];
 
             $ticketDocuments[] = [
                 'document' => $document,

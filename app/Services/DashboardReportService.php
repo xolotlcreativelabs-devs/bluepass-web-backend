@@ -366,12 +366,28 @@ class DashboardReportService
         $orderCache = [];
         $scannedOrders = 0;
 
-        foreach (
+        $incidents = iterator_to_array(
             $this->documents(
                 $firestore,
                 'support_requests'
-            ) as $document
-        ) {
+            ),
+            false
+        );
+
+        if ($requestedEvent !== null) {
+            foreach (array_chunk($incidents, 100) as $batch) {
+                $this->preloadIncidentOrders(
+                    $firestore,
+                    $batch,
+                    $filters,
+                    $filterService,
+                    $orderCache,
+                    $scannedOrders
+                );
+            }
+        }
+
+        foreach ($incidents as $document) {
             $data = $document->data();
 
             if (!is_array($data)) {
@@ -450,6 +466,82 @@ class DashboardReportService
     /**
      * Verificar la relacion entre una incidencia y un evento.
      */
+    /**
+     * Agrupar pedidos asociados a incidencias.
+     *
+     * Los resultados se conservan exclusivamente
+     * durante la generacion del reporte actual.
+     */
+    private function preloadIncidentOrders(
+        FirestoreClient $firestore,
+        array $incidents,
+        array $filters,
+        ReportFilterService $filterService,
+        array &$orderCache,
+        int &$scannedOrders
+    ): void {
+        $references = [];
+        $collection = null;
+
+        foreach ($incidents as $document) {
+            $incident = $document->data();
+
+            if (!is_array($incident)) {
+                continue;
+            }
+
+            if (!$filterService->matchesTimestamp(
+                $incident['createdAt'] ?? null,
+                $filters
+            )) {
+                continue;
+            }
+
+            $orderId = $incident['orderId'] ?? null;
+            $userId = $incident['userId'] ?? null;
+
+            if (
+                !$this->validId($orderId) ||
+                !$this->validId($userId)
+            ) {
+                continue;
+            }
+
+            if (
+                array_key_exists($orderId, $orderCache) ||
+                array_key_exists($orderId, $references)
+            ) {
+                continue;
+            }
+
+            $scannedOrders++;
+
+            if ($scannedOrders > self::MAX_DOCUMENTS) {
+                throw new OverflowException(
+                    'El reporte supera el limite de consulta.'
+                );
+            }
+
+            $collection ??= $firestore->collection('orders');
+
+            $references[$orderId] = $collection
+                ->document($orderId);
+        }
+
+        if ($references === []) {
+            return;
+        }
+
+        $snapshots = (new FirestoreBatchReadService())
+            ->query($firestore, $references);
+
+        foreach ($snapshots as $orderId => $snapshot) {
+            $orderCache[$orderId] = $snapshot->exists()
+                ? $snapshot->data()
+                : null;
+        }
+    }
+
     private function incidentBelongsToEvent(
         FirestoreClient $firestore,
         array $incident,
