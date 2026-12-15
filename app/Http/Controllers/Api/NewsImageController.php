@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Services\PublicImageDownloadService;
+use App\Services\PublicImageTimingService;
 use App\Services\AuditLogger;
 use Google\Cloud\Firestore\FieldValue;
 use Google\Cloud\Firestore\FirestoreClient;
@@ -251,15 +252,21 @@ class NewsImageController extends Controller
         FirestoreClient $firestore,
         Storage $storage
     ): Response|JsonResponse {
+        $started = hrtime(true);
+        $timing = new PublicImageTimingService();
+
         if (!$this->validId($id)) {
             return $this->notFound();
         }
 
         try {
-            $snapshot = $firestore
-                ->collection('news')
-                ->document($id)
-                ->snapshot();
+            $snapshot = $timing->measure(
+                'firestore',
+                fn () => $firestore
+                    ->collection('news')
+                    ->document($id)
+                    ->snapshot()
+            );
 
             if (!$snapshot->exists()) {
                 return $this->notFound();
@@ -292,7 +299,8 @@ class NewsImageController extends Controller
                     $storage,
                     'news_images',
                     $path,
-                    $mimeType
+                    $mimeType,
+                    $timing
                 );
 
             if ($contents === null) {
@@ -301,6 +309,8 @@ class NewsImageController extends Controller
                 ], 404);
             }
 
+            $timing->record('controller', $started);
+
             return response(
                 $contents,
                 200,
@@ -308,6 +318,7 @@ class NewsImageController extends Controller
                     'Content-Type' => $mimeType,
                     'Cache-Control' => 'no-store',
                     'X-Content-Type-Options' => 'nosniff',
+                    ...$timing->headers(),
                 ]
             );
 

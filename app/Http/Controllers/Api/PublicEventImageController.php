@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Services\PublicImageDownloadService;
+use App\Services\PublicImageTimingService;
 use Google\Cloud\Firestore\FirestoreClient;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Response;
@@ -96,8 +97,14 @@ class PublicEventImageController extends Controller
         FirestoreClient $firestore,
         Storage $storage
     ): Response|JsonResponse {
+        $started = hrtime(true);
+        $timing = new PublicImageTimingService();
+
         try {
-            $event = $this->findPublicEvent($id, $firestore);
+            $event = $timing->measure(
+                'firestore',
+                fn () => $this->findPublicEvent($id, $firestore)
+            );
 
             if ($event === null) {
                 return $this->notFound();
@@ -120,7 +127,8 @@ class PublicEventImageController extends Controller
                     $storage,
                     'event_images',
                     $image['path'],
-                    $image['mimeType']
+                    $image['mimeType'],
+                    $timing
                 );
 
             if ($contents === null) {
@@ -129,6 +137,8 @@ class PublicEventImageController extends Controller
                 ], 404);
             }
 
+            $timing->record('controller', $started);
+
             return response(
                 $contents,
                 200,
@@ -136,6 +146,7 @@ class PublicEventImageController extends Controller
                     'Content-Type' => $image['mimeType'],
                     'Cache-Control' => 'no-store',
                     'X-Content-Type-Options' => 'nosniff',
+                    ...$timing->headers(),
                 ]
             );
         } catch (Throwable $exception) {

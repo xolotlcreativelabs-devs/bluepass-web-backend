@@ -30,8 +30,10 @@ final class PublicImageDownloadService
         Storage $storage,
         string $resource,
         string $path,
-        string $mimeType
+        string $mimeType,
+        ?PublicImageTimingService $timing = null
     ): ?string {
+        $timing ??= new PublicImageTimingService();
         if (!in_array(
             $resource,
             ['event_images', 'news_images'],
@@ -52,7 +54,10 @@ final class PublicImageDownloadService
             );
         }
 
-        $bucket = $storage->getBucket();
+        $bucket = $timing->measure(
+            'bucket',
+            fn () => $storage->getBucket()
+        );
 
         $object = $bucket->object($path);
 
@@ -63,11 +68,19 @@ final class PublicImageDownloadService
         */
 
         if (!$this->cache->enabled()) {
-            if (!$object->exists()) {
+            $timing->cacheStatus('disabled');
+
+            if (!$timing->measure(
+                'metadata',
+                fn () => $object->exists()
+            )) {
                 return null;
             }
 
-            return $object->downloadAsString();
+            return $timing->measure(
+                'download',
+                fn () => $object->downloadAsString()
+            );
         }
 
         /*
@@ -77,7 +90,10 @@ final class PublicImageDownloadService
         */
 
         try {
-            $metadata = $object->info();
+            $metadata = $timing->measure(
+                'metadata',
+                fn () => $object->info()
+            );
 
         } catch (NotFoundException) {
             return null;
@@ -116,14 +132,24 @@ final class PublicImageDownloadService
             (int) $size < 1 ||
             (int) $size > $maxBytes
         ) {
-            return $object->downloadAsString();
+            $timing->cacheStatus('bypass');
+
+            return $timing->measure(
+                'download',
+                fn () => $object->downloadAsString()
+            );
         }
 
         if (
             isset($metadata['contentType']) &&
             $metadata['contentType'] !== $mimeType
         ) {
-            return $object->downloadAsString();
+            $timing->cacheStatus('bypass');
+
+            return $timing->measure(
+                'download',
+                fn () => $object->downloadAsString()
+            );
         }
 
         $identifier = hash('sha256', serialize([
@@ -140,9 +166,12 @@ final class PublicImageDownloadService
         |--------------------------------------------------------------------------
         */
 
-        $cached = $this->cache->get(
-            $resource,
-            $identifier
+        $cached = $timing->measure(
+            'cache',
+            fn () => $this->cache->get(
+                $resource,
+                $identifier
+            )
         );
 
         if (
@@ -152,6 +181,8 @@ final class PublicImageDownloadService
             strlen($cached['contents']) === (int) $size &&
             strlen($cached['contents']) <= $maxBytes
         ) {
+            $timing->cacheStatus('hit');
+
             return $cached['contents'];
         }
 
@@ -169,8 +200,12 @@ final class PublicImageDownloadService
                 ]
             );
 
-            $contents = $versionedObject
-                ->downloadAsString();
+            $timing->cacheStatus('miss');
+
+            $contents = $timing->measure(
+                'download',
+                fn () => $versionedObject->downloadAsString()
+            );
 
         } catch (NotFoundException) {
             return null;
@@ -198,13 +233,16 @@ final class PublicImageDownloadService
                     )
                 );
 
-                $this->cache->put(
-                    $resource,
-                    $identifier,
-                    [
-                        'contents' => $contents,
-                    ],
-                    $ttl
+                $timing->measure(
+                    'cache_write',
+                    fn () => $this->cache->put(
+                        $resource,
+                        $identifier,
+                        [
+                            'contents' => $contents,
+                        ],
+                        $ttl
+                    )
                 );
             } catch (Throwable) {
                 // La caché nunca debe impedir una descarga válida.
