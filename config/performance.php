@@ -18,6 +18,11 @@ return [
 
     ],
 
+    'image_timing' => env(
+        'BLUEPASS_IMAGE_TIMING',
+        false
+    ),
+
     'public_cache' => [
 
         'enabled' => env(
