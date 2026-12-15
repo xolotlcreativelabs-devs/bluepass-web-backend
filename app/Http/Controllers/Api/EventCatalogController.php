@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\PublicEventCatalogSummaryService;
 use DateTimeInterface;
 use Google\Cloud\Core\Timestamp;
 use Google\Cloud\Firestore\FirestoreClient;
@@ -180,7 +181,8 @@ class EventCatalogController extends Controller
             if (!$hasFilters) {
                 return response()->json([
                     'message' => 'Eventos consultados correctamente.',
-                    'events' => $events,
+                    'events' => app(PublicEventCatalogSummaryService::class)
+                        ->enrich($firestore, $events),
                 ], 200);
             }
 
@@ -195,7 +197,8 @@ class EventCatalogController extends Controller
 
             return response()->json([
                 'message' => 'Eventos consultados correctamente.',
-                'events' => $pageEvents,
+                'events' => app(PublicEventCatalogSummaryService::class)
+                    ->enrich($firestore, $pageEvents),
                 'pagination' => [
                     'page' => $page,
                     'perPage' => $perPage,
