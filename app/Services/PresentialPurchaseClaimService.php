@@ -129,8 +129,14 @@ class PresentialPurchaseClaimService
                     ->collection('orders')
                     ->document($orderId);
 
-                $userSnapshot = $transaction->snapshot($userRef);
-                $orderSnapshot = $transaction->snapshot($orderRef);
+                $snapshots = (new FirestoreBatchReadService())
+                    ->transaction($transaction, [
+                        'user' => $userRef,
+                        'order' => $orderRef,
+                    ]);
+
+                $userSnapshot = $snapshots['user'];
+                $orderSnapshot = $snapshots['order'];
 
                 if (
                     !$userSnapshot->exists() ||

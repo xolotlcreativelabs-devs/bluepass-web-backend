@@ -352,10 +352,11 @@ class TicketReservationTest extends TestCase
                 'status' => 'active',
             ]);
 
-        $transaction->shouldReceive('snapshot')
-            ->once()
-            ->with($userDocument)
-            ->andReturn($userSnapshot);
+        $userDocument->shouldReceive('path')
+            ->andReturn('users/comprador-prueba');
+
+        $userSnapshot->shouldReceive('reference')
+            ->andReturn($userDocument);
 
         $firestore->shouldReceive('collection')
             ->once()
@@ -386,15 +387,36 @@ class TicketReservationTest extends TestCase
             ->once()
             ->andReturn($reservationDocument);
 
-        $transaction->shouldReceive('snapshot')
-            ->once()
-            ->with($eventDocument)
-            ->andReturn($eventSnapshot);
+        $eventDocument->shouldReceive('path')
+            ->andReturn('events/evento-prueba');
 
-        $transaction->shouldReceive('snapshot')
+        $ticketDocument->shouldReceive('path')
+            ->andReturn(
+                'events/evento-prueba/ticketTypes/general'
+            );
+
+        $eventSnapshot->shouldReceive('reference')
+            ->andReturn($eventDocument);
+
+        $ticketSnapshot->shouldReceive('reference')
+            ->andReturn($ticketDocument);
+
+        // Exigir una sola lectura agrupada.
+        $transaction->shouldReceive('documents')
             ->once()
-            ->with($ticketDocument)
-            ->andReturn($ticketSnapshot);
+            ->with([
+                $userDocument,
+                $eventDocument,
+                $ticketDocument,
+            ])
+            ->andReturn([
+                $ticketSnapshot,
+                $userSnapshot,
+                $eventSnapshot,
+            ]);
+
+        // Impedir regresar a las lecturas individuales.
+        $transaction->shouldNotReceive('snapshot');
 
         $eventSnapshot->shouldReceive('exists')
             ->once()

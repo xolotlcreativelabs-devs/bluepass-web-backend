@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\PublicImageDownloadService;
 use App\Services\AuditLogger;
 use Google\Cloud\Firestore\FieldValue;
 use Google\Cloud\Firestore\FirestoreClient;
@@ -286,18 +287,22 @@ class NewsImageController extends Controller
                 ], 404);
             }
 
-            $object = $storage
-                ->getBucket()
-                ->object($path);
+            $contents = app(PublicImageDownloadService::class)
+                ->download(
+                    $storage,
+                    'news_images',
+                    $path,
+                    $mimeType
+                );
 
-            if (!$object->exists()) {
+            if ($contents === null) {
                 return response()->json([
                     'message' => 'La imagen no existe.',
                 ], 404);
             }
 
             return response(
-                $object->downloadAsString(),
+                $contents,
                 200,
                 [
                     'Content-Type' => $mimeType,

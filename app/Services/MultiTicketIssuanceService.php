@@ -138,13 +138,14 @@ class MultiTicketIssuanceService
         ?array $presentialPayment = null
     ): array {
         // Consultar primero el pedido y la referencia.
-        $orderSnapshot = $transaction->snapshot(
-            $orderDocument
-        );
+        $snapshots = (new FirestoreBatchReadService())
+            ->transaction($transaction, [
+                'order' => $orderDocument,
+                'payment' => $paymentDocument,
+            ]);
 
-        $paymentSnapshot = $transaction->snapshot(
-            $paymentDocument
-        );
+        $orderSnapshot = $snapshots['order'];
+        $paymentSnapshot = $snapshots['payment'];
 
         if (!$orderSnapshot->exists()) {
             throw new RuntimeException(
@@ -340,17 +341,24 @@ class MultiTicketIssuanceService
         }
 
         // Todas las lecturas antes de las escrituras.
-        $reservationSnapshot = $transaction->snapshot(
-            $reservationDocument
-        );
+        $references = [
+            'reservation' => $reservationDocument,
+        ];
+
+        foreach ($inventoryDocuments as $typeId => $document) {
+            $references['inventory:' . $typeId] = $document;
+        }
+
+        $snapshots = (new FirestoreBatchReadService())
+            ->transaction($transaction, $references);
+
+        $reservationSnapshot = $snapshots['reservation'];
 
         $inventorySnapshots = [];
 
-        foreach (
-            $inventoryDocuments as $typeId => $document
-        ) {
+        foreach ($inventoryDocuments as $typeId => $document) {
             $inventorySnapshots[$typeId] =
-                $transaction->snapshot($document);
+                $snapshots['inventory:' . $typeId];
         }
 
         if (!$reservationSnapshot->exists()) {
@@ -429,6 +437,27 @@ class MultiTicketIssuanceService
                 $quantity
             );
 
+        // Consultar todos los identificadores dentro
+        // de la misma transaccion antes de emitir boletos.
+        $ticketReferences = [];
+
+        foreach ($ticketIds as $ticketId) {
+            $ticketReferences[$ticketId] = $this->firestore
+                ->collection('tickets')
+                ->document($ticketId);
+        }
+
+        $ticketSnapshots = (new FirestoreBatchReadService())
+            ->transaction($transaction, $ticketReferences);
+
+        foreach ($ticketSnapshots as $snapshot) {
+            if ($snapshot->exists()) {
+                throw new RuntimeException(
+                    'Ya existe un boleto para este pedido.'
+                );
+            }
+        }
+
         $ticketDocuments = [];
         $position = 0;
 
@@ -436,19 +465,7 @@ class MultiTicketIssuanceService
             for ($i = 0; $i < $item['quantity']; $i++) {
                 $ticketId = $ticketIds[$position];
 
-                $document = $this->firestore
-                    ->collection('tickets')
-                    ->document($ticketId);
-
-                $snapshot = $transaction->snapshot(
-                    $document
-                );
-
-                if ($snapshot->exists()) {
-                    throw new RuntimeException(
-                        'Ya existe un boleto para este pedido.'
-                    );
-                }
+                $document = $ticketReferences[$ticketId];
 
                 $ticketDocuments[] = [
                     'document' => $document,

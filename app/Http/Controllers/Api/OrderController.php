@@ -176,29 +176,30 @@ class OrderController extends Controller
                         ): array {
                             // Leer todos los documentos antes
                             // de realizar cualquier escritura.
-                            $userSnapshot = $transaction->snapshot(
-                                $userDocument
-                            );
+                            $references = [
+                                'user' => $userDocument,
+                                'order' => $orderDocument,
+                                'event' => $eventDocument,
+                                'reservation' => $reservationDocument,
+                            ];
 
-                            $orderSnapshot = $transaction->snapshot(
-                                $orderDocument
-                            );
+                            foreach ($ticketDocuments as $typeId => $document) {
+                                $references['ticket:' . $typeId] = $document;
+                            }
 
-                            $eventSnapshot = $transaction->snapshot(
-                                $eventDocument
-                            );
+                            $snapshots = (new \App\Services\FirestoreBatchReadService())
+                                ->transaction($transaction, $references);
 
-                            $reservationSnapshot = $transaction->snapshot(
-                                $reservationDocument
-                            );
+                            $userSnapshot = $snapshots['user'];
+                            $orderSnapshot = $snapshots['order'];
+                            $eventSnapshot = $snapshots['event'];
+                            $reservationSnapshot = $snapshots['reservation'];
 
                             $ticketSnapshots = [];
 
-                            foreach (
-                                $ticketDocuments as $typeId => $document
-                            ) {
+                            foreach ($ticketDocuments as $typeId => $document) {
                                 $ticketSnapshots[$typeId] =
-                                    $transaction->snapshot($document);
+                                    $snapshots['ticket:' . $typeId];
                             }
 
                             // Solo las cuentas activas pueden crear pedidos.
