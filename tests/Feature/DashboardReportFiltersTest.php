@@ -155,7 +155,8 @@ class DashboardReportFiltersTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $uid,
-                ], '')
+                'auth_time' => time() - 60,
+            ], '')
             );
 
         $user = UserRecord::fromResponseData([
@@ -169,7 +170,7 @@ class DashboardReportFiltersTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('dashboard-filters-token', true)
+            ->with('dashboard-filters-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

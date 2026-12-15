@@ -177,7 +177,8 @@ class ReportsOperationsIntegrationTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $uid,
-                ], '')
+                'auth_time' => time() - 60,
+            ], '')
             );
 
         $user = UserRecord::fromResponseData([
@@ -191,7 +192,7 @@ class ReportsOperationsIntegrationTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('reports-operations-token', true)
+            ->with('reports-operations-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

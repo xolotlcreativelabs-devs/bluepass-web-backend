@@ -7,7 +7,6 @@ namespace Tests\Feature;
 use Google\Cloud\Firestore\FirestoreClient;
 use Kreait\Firebase\Auth\UserRecord;
 use Kreait\Firebase\Contract\Auth;
-use Kreait\Firebase\Exception\Auth\RevokedIdToken;
 use Lcobucci\JWT\Token\DataSet;
 use Lcobucci\JWT\UnencryptedToken;
 use Mockery;
@@ -81,6 +80,7 @@ class GoogleAuthIntegrationTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $this->uid,
+                    'auth_time' => time() - 60,
                     'firebase' => [
                         'sign_in_provider' => $provider,
                     ],
@@ -100,6 +100,10 @@ class GoogleAuthIntegrationTest extends TestCase
 
         $auth->shouldReceive('verifyIdToken')
             ->with(self::TOKEN, true)
+            ->andReturn($token);
+
+        $auth->shouldReceive('verifyIdToken')
+            ->with(self::TOKEN, false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')
@@ -619,20 +623,41 @@ class GoogleAuthIntegrationTest extends TestCase
 
     public function test_revoked_google_token_is_rejected(): void
     {
+        $now = time();
+
         $token = Mockery::mock(
             UnencryptedToken::class
         );
+
+        $token->shouldReceive('claims')
+            ->andReturn(new DataSet([
+                'sub' => $this->uid,
+                'auth_time' => $now - 600,
+                'firebase' => [
+                    'sign_in_provider' => 'google.com',
+                ],
+            ], ''));
+
+        $user = UserRecord::fromResponseData([
+            'localId' => $this->uid,
+            'email' => $this->email,
+            'emailVerified' => true,
+            'disabled' => false,
+            'createdAt' => '1700000000000',
+            'validSince' => (string) ($now - 300),
+        ]);
 
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
             ->once()
-            ->with(self::TOKEN, true)
-            ->andThrow(
-                new RevokedIdToken($token)
-            );
+            ->with(self::TOKEN, false)
+            ->andReturn($token);
 
-        $auth->shouldNotReceive('getUser');
+        $auth->shouldReceive('getUser')
+            ->once()
+            ->with($this->uid)
+            ->andReturn($user);
 
         $this->app->instance(
             Auth::class,
@@ -677,6 +702,162 @@ class GoogleAuthIntegrationTest extends TestCase
         $this->withToken(self::TOKEN)
             ->getJson('/api/admin/users')
             ->assertStatus(403);
+    }
+
+    public function test_password_and_google_preserve_same_uid_and_profile(): void
+    {
+        $this->createProfile();
+
+        $before = $this->profileReference()
+            ->snapshot()->data();
+
+        $this->authenticate(provider: 'password');
+
+        $this->login()
+            ->assertOk()
+            ->assertJsonPath('user.id', $this->uid)
+            ->assertJsonPath('user.role', 'customer');
+
+        $this->authenticate(provider: 'google.com');
+
+        $this->login()
+            ->assertOk()
+            ->assertJsonPath('user.id', $this->uid)
+            ->assertJsonPath('user.role', 'customer');
+
+        $this->assertSame(
+            $before,
+            $this->profileReference()->snapshot()->data()
+        );
+
+        $this->assertCount(0, $this->auditRecords());
+    }
+
+    public function test_google_privileged_roles_cannot_delete_account(): void
+    {
+        $this->createProfile();
+
+        foreach (['admin', 'seller', 'staff'] as $role) {
+            $this->profileReference()->update([
+                ['path' => 'role', 'value' => $role],
+            ]);
+
+            $this->authenticate();
+
+            $this->withToken(self::TOKEN)
+                ->deleteJson('/api/users/me')
+                ->assertStatus(403);
+
+            $this->assertTrue(
+                $this->profileReference()->snapshot()->exists()
+            );
+        }
+    }
+
+    public function test_recent_google_authentication_allows_account_deletion(): void
+    {
+        $this->createProfile();
+
+        $token = Mockery::mock(UnencryptedToken::class);
+
+        $token->shouldReceive('claims')
+            ->andReturn(new DataSet([
+                'sub' => $this->uid,
+                'auth_time' => time(),
+                'firebase' => [
+                    'sign_in_provider' => 'google.com',
+                ],
+            ], ''));
+
+        $user = UserRecord::fromResponseData([
+            'localId' => $this->uid,
+            'email' => $this->email,
+            'emailVerified' => true,
+            'disabled' => false,
+            'createdAt' => '2026-12-14T12:00:00Z',
+        ]);
+
+        $auth = Mockery::mock(Auth::class);
+
+        $auth->shouldReceive('verifyIdToken')
+            ->once()
+            ->with(self::TOKEN, true)
+            ->andReturn($token);
+
+        $auth->shouldReceive('verifyIdToken')
+            ->once()
+            ->with(self::TOKEN, false)
+            ->andReturn($token);
+
+        $auth->shouldReceive('getUser')
+            ->with($this->uid)
+            ->andReturn($user);
+
+        $auth->shouldReceive('deleteUser')
+            ->once()
+            ->with($this->uid);
+
+        $this->app->instance(Auth::class, $auth);
+
+        $this->withToken(self::TOKEN)
+            ->deleteJson('/api/users/me')
+            ->assertOk();
+
+        $this->assertFalse(
+            $this->profileReference()->snapshot()->exists()
+        );
+    }
+
+    public function test_old_google_authentication_prevents_account_deletion(): void
+    {
+        $this->createProfile();
+
+        $token = Mockery::mock(UnencryptedToken::class);
+
+        $token->shouldReceive('claims')
+            ->andReturn(new DataSet([
+                'sub' => $this->uid,
+                'auth_time' => time() - 600,
+                'firebase' => [
+                    'sign_in_provider' => 'google.com',
+                ],
+            ], ''));
+
+        $user = UserRecord::fromResponseData([
+            'localId' => $this->uid,
+            'email' => $this->email,
+            'emailVerified' => true,
+            'disabled' => false,
+            'createdAt' => '2026-12-14T12:00:00Z',
+        ]);
+
+        $auth = Mockery::mock(Auth::class);
+
+        $auth->shouldReceive('verifyIdToken')
+            ->once()
+            ->with(self::TOKEN, true)
+            ->andReturn($token);
+
+        $auth->shouldReceive('verifyIdToken')
+            ->once()
+            ->with(self::TOKEN, false)
+            ->andReturn($token);
+
+        $auth->shouldReceive('getUser')
+            ->with($this->uid)
+            ->andReturn($user);
+
+        $auth->shouldNotReceive('deleteUser');
+
+        $this->app->instance(Auth::class, $auth);
+
+        $this->withToken(self::TOKEN)
+            ->deleteJson('/api/users/me')
+            ->assertStatus(403);
+
+        $this->assertTrue(
+            $this->profileReference()->snapshot()->exists()
+        );
     }
 
     protected function tearDown(): void

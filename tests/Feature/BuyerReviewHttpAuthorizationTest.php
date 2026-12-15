@@ -179,6 +179,7 @@ class BuyerReviewHttpAuthorizationTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $uid,
+                    'auth_time' => time() - 60,
                 ], '')
             );
 
@@ -193,7 +194,7 @@ class BuyerReviewHttpAuthorizationTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('token-ficticio', true)
+            ->with('token-ficticio', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')
@@ -267,7 +268,7 @@ class BuyerReviewHttpAuthorizationTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('token-invalido', true)
+            ->with('token-invalido', false)
             ->andThrow(
                 new \Kreait\Firebase\Exception\Auth\FailedToVerifyToken(
                     'Token invalido'

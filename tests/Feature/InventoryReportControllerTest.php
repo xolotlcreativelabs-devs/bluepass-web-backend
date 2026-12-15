@@ -167,7 +167,8 @@ class InventoryReportControllerTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $uid,
-                ], '')
+                'auth_time' => time() - 60,
+            ], '')
             );
 
         $user = UserRecord::fromResponseData([
@@ -181,7 +182,7 @@ class InventoryReportControllerTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('inventory-report-test-token', true)
+            ->with('inventory-report-test-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

@@ -137,7 +137,8 @@ class AdminUserControllerTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $uid,
-                ], '')
+                'auth_time' => time() - 60,
+            ], '')
             );
 
         $user = UserRecord::fromResponseData([
@@ -151,7 +152,7 @@ class AdminUserControllerTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('admin-users-test-token', true)
+            ->with('admin-users-test-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

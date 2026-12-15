@@ -579,6 +579,75 @@ class TicketAccessService
     /**
      * Verificar identidad, evento y asignacion activa.
      */
+    public function scanHistory(
+        FirestoreClient $firestore,
+        string $staffId,
+        string $eventId,
+        int $limit = 20,
+        ?string $cursor = null
+    ): array {
+        if (
+            !$this->validId($staffId) ||
+            !$this->validId($eventId)
+        ) {
+            return $this->reject(
+                422,
+                'INVALID_IDENTIFIER',
+                'Los identificadores no son validos.'
+            );
+        }
+
+        $authorization = $this->transactions->run(
+            $firestore,
+            fn (Transaction $transaction): array =>
+                $this->authorizeEvent(
+                    $transaction,
+                    $firestore,
+                    $staffId,
+                    $eventId
+                )
+        );
+
+        if ($authorization['code'] !== 200) {
+            return $authorization;
+        }
+
+        $sellerId = $authorization['event']['sellerId'];
+
+        $history = (new TicketScanHistoryService())
+            ->listing(
+                $firestore,
+                $eventId,
+                $limit,
+                $cursor
+            );
+
+        $current = $this->transactions->run(
+            $firestore,
+            fn (Transaction $transaction): array =>
+                $this->authorizeEvent(
+                    $transaction,
+                    $firestore,
+                    $staffId,
+                    $eventId
+                )
+        );
+
+        if ($current['code'] !== 200) {
+            return $current;
+        }
+
+        if ($current['event']['sellerId'] !== $sellerId) {
+            return $this->reject(
+                403,
+                'EVENT_NOT_AUTHORIZED',
+                'No tienes acceso a este evento.'
+            );
+        }
+
+        return ['code' => 200] + $history;
+    }
+
     private function authorizeEvent(
         Transaction $transaction,
         FirestoreClient $firestore,

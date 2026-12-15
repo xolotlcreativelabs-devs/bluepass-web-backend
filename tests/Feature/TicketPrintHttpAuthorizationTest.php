@@ -240,6 +240,7 @@ class TicketPrintHttpAuthorizationTest extends TestCase
             ->once()
             ->andReturn(new DataSet([
                 'sub' => $uid,
+                'auth_time' => time() - 60,
             ], ''));
 
         $firebaseUser = UserRecord::fromResponseData([
@@ -254,7 +255,7 @@ class TicketPrintHttpAuthorizationTest extends TestCase
 
         $auth->shouldReceive('verifyIdToken')
             ->once()
-            ->with('token-prueba', true)
+            ->with('token-prueba', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')
@@ -293,7 +294,7 @@ class TicketPrintHttpAuthorizationTest extends TestCase
 
         $auth->shouldReceive('verifyIdToken')
             ->once()
-            ->with('token-invalido', true)
+            ->with('token-invalido', false)
             ->andThrow(
                 new FailedToVerifyToken('Token invalido.')
             );

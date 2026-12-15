@@ -68,6 +68,7 @@ class RegisterSellerIntegrationTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $this->uid,
+                    'auth_time' => time() - 60,
                 ], '')
             );
 
@@ -91,6 +92,10 @@ class RegisterSellerIntegrationTest extends TestCase
 
         $auth->shouldReceive('verifyIdToken')
             ->with('hu20-test-token', true)
+            ->andReturn($token);
+
+        $auth->shouldReceive('verifyIdToken')
+            ->with('hu20-test-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

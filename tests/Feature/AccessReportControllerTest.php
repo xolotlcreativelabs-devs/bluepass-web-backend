@@ -166,7 +166,8 @@ class AccessReportControllerTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $uid,
-                ], '')
+                'auth_time' => time() - 60,
+            ], '')
             );
 
         $user = UserRecord::fromResponseData([
@@ -180,7 +181,7 @@ class AccessReportControllerTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('access-report-test-token', true)
+            ->with('access-report-test-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

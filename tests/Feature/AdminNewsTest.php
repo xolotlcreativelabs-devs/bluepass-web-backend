@@ -407,7 +407,9 @@ class AdminNewsTest extends TestCase
         $token->shouldReceive('claims')
             ->times($requests)
             ->andReturn(
-                new DataSet(['sub' => $uid], '')
+                new DataSet(['sub' => $uid,
+                'auth_time' => time() - 60,
+            ], '')
             );
 
         $user = UserRecord::fromResponseData([
@@ -422,7 +424,7 @@ class AdminNewsTest extends TestCase
 
         $auth->shouldReceive('verifyIdToken')
             ->times($requests)
-            ->with(self::TOKEN, true)
+            ->with(self::TOKEN, false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

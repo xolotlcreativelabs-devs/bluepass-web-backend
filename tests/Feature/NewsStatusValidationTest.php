@@ -214,6 +214,7 @@ class NewsStatusValidationTest extends TestCase
             ->once()
             ->andReturn(new DataSet([
                 'sub' => $uid,
+                'auth_time' => time() - 60,
             ], ''));
 
         $user = UserRecord::fromResponseData([
@@ -228,7 +229,7 @@ class NewsStatusValidationTest extends TestCase
 
         $auth->shouldReceive('verifyIdToken')
             ->once()
-            ->with('token-ficticio', true)
+            ->with('token-ficticio', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

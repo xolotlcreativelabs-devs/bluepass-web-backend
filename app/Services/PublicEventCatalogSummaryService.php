@@ -8,6 +8,8 @@ use DateTimeImmutable;
 use DateTimeInterface;
 use Google\Cloud\Core\Timestamp;
 use Google\Cloud\Firestore\FirestoreClient;
+use Google\Cloud\Firestore\FieldPath;
+use Google\Cloud\Firestore\Filter;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Throwable;
@@ -17,6 +19,8 @@ final class PublicEventCatalogSummaryService
     private const MAX_TICKET_TYPES = 100;
 
     private const CACHE_TTL = 10;
+
+    private const GROUP_SIZE = 20;
 
     public function __construct(
         private readonly PublicContentCacheService $cache
@@ -29,13 +33,20 @@ final class PublicEventCatalogSummaryService
     ): array {
         $now = new DateTimeImmutable();
 
+        $groupedTickets = $this->prepareGroupedTickets(
+            $firestore,
+            $events,
+            $now
+        );
+
         foreach ($events as &$event) {
             $event = array_merge(
                 $event,
                 $this->summarize(
                     $firestore,
                     $event,
-                    $now
+                    $now,
+                    $groupedTickets
                 )
             );
         }
@@ -48,7 +59,8 @@ final class PublicEventCatalogSummaryService
     private function summarize(
         FirestoreClient $firestore,
         array $event,
-        DateTimeImmutable $now
+        DateTimeImmutable $now,
+        array $groupedTickets = []
     ): array {
         $eventId = $event['id'] ?? null;
 
@@ -95,10 +107,15 @@ final class PublicEventCatalogSummaryService
             if ($cacheHit) {
                 $tickets = $cached['tickets'];
             } else {
-                $tickets = $this->readTickets(
-                    $firestore,
-                    $eventId
-                );
+                $tickets = array_key_exists(
+                    $eventId,
+                    $groupedTickets
+                )
+                    ? $groupedTickets[$eventId]
+                    : $this->readTickets(
+                        $firestore,
+                        $eventId
+                    );
             }
 
             $minimumPrice = null;
@@ -220,6 +237,237 @@ final class PublicEventCatalogSummaryService
                     DateTimeInterface::ATOM
                 ),
             ]));
+    }
+
+    /**
+     * Agrupar exclusivamente eventos vigentes sin cache.
+     */
+    private function prepareGroupedTickets(
+        FirestoreClient $firestore,
+        array $events,
+        DateTimeImmutable $now
+    ): array {
+        $pending = [];
+
+        foreach ($events as $event) {
+            $eventId = $event['id'] ?? null;
+
+            if (
+                !is_string($eventId) ||
+                !preg_match(
+                    '/\A[A-Za-z0-9_-]{1,128}\z/',
+                    $eventId
+                )
+            ) {
+                continue;
+            }
+
+            $eventStart = $this->readDate(
+                $event['date'] ?? null
+            );
+
+            if (
+                $eventStart === null ||
+                $now >= $eventStart
+            ) {
+                continue;
+            }
+
+            $identifier = $this->cacheIdentifier(
+                $eventId,
+                $eventStart
+            );
+
+            $cached = $this->cache->get(
+                'events',
+                $identifier
+            );
+
+            if (
+                is_array($cached) &&
+                isset($cached['tickets']) &&
+                is_array($cached['tickets']) &&
+                array_is_list($cached['tickets']) &&
+                count($cached['tickets']) <=
+                    self::MAX_TICKET_TYPES
+            ) {
+                continue;
+            }
+
+            $pending[$eventId] = $eventId;
+        }
+
+        $result = [];
+
+        foreach (
+            array_chunk(
+                array_values($pending),
+                self::GROUP_SIZE
+            ) as $eventIds
+        ) {
+            // Una sola consulta individual no necesita agruparse.
+            if (count($eventIds) < 2) {
+                continue;
+            }
+
+            try {
+                $group = $this->readGroupedTickets(
+                    $firestore,
+                    $eventIds
+                );
+
+                foreach ($group as $eventId => $tickets) {
+                    $result[$eventId] = $tickets;
+                }
+
+            } catch (Throwable $exception) {
+                Log::warning(
+                    'Lectura agrupada no disponible; se utilizaran consultas individuales.',
+                    [
+                        'eventCount' => count($eventIds),
+                        'exception' => get_class($exception),
+                    ]
+                );
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Consultar tipos de boletos de varios eventos.
+     *
+     * No requiere modificar documentos ni crear indices
+     * adicionales en el entorno verificado.
+     */
+    private function readGroupedTickets(
+        FirestoreClient $firestore,
+        array $eventIds
+    ): array {
+        $ranges = [];
+        $result = [];
+
+        foreach ($eventIds as $eventId) {
+            $result[$eventId] = [];
+
+            $ranges[] = Filter::and([
+                Filter::field(
+                    FieldPath::documentId(),
+                    '>',
+                    $firestore->document(
+                        "events/{$eventId}"
+                    )
+                ),
+                Filter::field(
+                    FieldPath::documentId(),
+                    '<',
+                    $firestore->document(
+                        "events/{$eventId}/ticketTypes0/boundary"
+                    )
+                ),
+            ]);
+        }
+
+        $limit = count($eventIds) *
+            (self::MAX_TICKET_TYPES + 1) + 1;
+
+        $documents = $firestore
+            ->collectionGroup('ticketTypes')
+            ->where(Filter::or($ranges))
+            ->select([
+                'status',
+                'price',
+                'currency',
+                'capacity',
+                'sold',
+                'reserved',
+                'saleStartAt',
+                'saleEndAt',
+            ])
+            ->limit($limit)
+            ->documents();
+
+        $total = 0;
+        $seen = [];
+
+        foreach ($documents as $document) {
+            if (!$document->exists()) {
+                continue;
+            }
+
+            if (++$total >= $limit) {
+                throw new RuntimeException(
+                    'Lectura agrupada posiblemente incompleta.'
+                );
+            }
+
+            $path = $document->reference()->path();
+
+            $parts = explode('/', $path);
+
+            if (
+                count($parts) !== 4 ||
+                $parts[0] !== 'events' ||
+                $parts[2] !== 'ticketTypes' ||
+                !array_key_exists($parts[1], $result)
+            ) {
+                throw new RuntimeException(
+                    'Documento fuera del alcance solicitado.'
+                );
+            }
+
+            if (isset($seen[$path])) {
+                throw new RuntimeException(
+                    'Documento duplicado en lectura agrupada.'
+                );
+            }
+
+            $seen[$path] = true;
+
+            $ticket = $document->data();
+
+            if (!is_array($ticket)) {
+                throw new RuntimeException(
+                    'Documento de boleto invalido.'
+                );
+            }
+
+            // Filtrar localmente para evitar requerir
+            // un indice adicional de grupo de colecciones.
+            if (($ticket['status'] ?? null) !== 'active') {
+                continue;
+            }
+
+            $eventId = $parts[1];
+
+            if (
+                count($result[$eventId]) >=
+                self::MAX_TICKET_TYPES
+            ) {
+                throw new RuntimeException(
+                    'Limite de tipos de boletos excedido.'
+                );
+            }
+
+            $result[$eventId][] = [
+                'status' => 'active',
+                'price' => $ticket['price'] ?? null,
+                'currency' => $ticket['currency'] ?? 'MXN',
+                'capacity' => $ticket['capacity'] ?? null,
+                'sold' => $ticket['sold'] ?? null,
+                'reserved' => $ticket['reserved'] ?? 0,
+
+                'saleStartAt' => $this->readDate(
+                    $ticket['saleStartAt'] ?? null
+                )?->format(DateTimeInterface::ATOM),
+
+                'saleEndAt' => $this->readDate(
+                    $ticket['saleEndAt'] ?? null
+                )?->format(DateTimeInterface::ATOM),
+            ];
+        }
+
+        return $result;
     }
 
     private function readTickets(

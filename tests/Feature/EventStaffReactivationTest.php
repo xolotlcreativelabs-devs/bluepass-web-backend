@@ -229,7 +229,8 @@ class EventStaffReactivationTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $uid,
-                ], '')
+                'auth_time' => time() - 60,
+            ], '')
             );
 
         $user = UserRecord::fromResponseData([
@@ -243,7 +244,7 @@ class EventStaffReactivationTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('staff-reactivate-test-token', true)
+            ->with('staff-reactivate-test-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

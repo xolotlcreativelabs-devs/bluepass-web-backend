@@ -115,6 +115,7 @@ class RefundDemoIntegrationTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $uid,
+                    'auth_time' => time() - 60,
                 ], '')
             );
 
@@ -129,7 +130,7 @@ class RefundDemoIntegrationTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('refund-demo-token', true)
+            ->with('refund-demo-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

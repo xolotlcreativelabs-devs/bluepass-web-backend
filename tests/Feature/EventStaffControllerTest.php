@@ -189,7 +189,8 @@ class EventStaffControllerTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $uid,
-                ], '')
+                'auth_time' => time() - 60,
+            ], '')
             );
 
         $user = UserRecord::fromResponseData([
@@ -203,7 +204,7 @@ class EventStaffControllerTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('event-staff-test-token', true)
+            ->with('event-staff-test-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

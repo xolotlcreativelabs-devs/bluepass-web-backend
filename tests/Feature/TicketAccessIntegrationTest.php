@@ -296,7 +296,9 @@ class TicketAccessIntegrationTest extends TestCase
 
         $token->shouldReceive('claims')
             ->andReturn(
-                new DataSet(['sub' => $uid], '')
+                new DataSet(['sub' => $uid,
+                'auth_time' => time() - 60,
+            ], '')
             );
 
         $user = UserRecord::fromResponseData([
@@ -310,7 +312,7 @@ class TicketAccessIntegrationTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('ticket-access-test-token', true)
+            ->with('ticket-access-test-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

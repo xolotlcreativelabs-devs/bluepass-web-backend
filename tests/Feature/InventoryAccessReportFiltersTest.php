@@ -155,7 +155,8 @@ class InventoryAccessReportFiltersTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $uid,
-                ], '')
+                'auth_time' => time() - 60,
+            ], '')
             );
 
         $user = UserRecord::fromResponseData([
@@ -169,7 +170,7 @@ class InventoryAccessReportFiltersTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('inventory-access-filters-token', true)
+            ->with('inventory-access-filters-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')
