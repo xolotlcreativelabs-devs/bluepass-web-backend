@@ -79,6 +79,7 @@ class AuthSessionRoleTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $this->userId,
+                    'auth_time' => time() - 60,
                 ], '')
             );
 
@@ -93,7 +94,7 @@ class AuthSessionRoleTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('session-role-test-token', true)
+            ->with('session-role-test-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\FirebaseIdentityService;
 use Closure;
 use Google\Cloud\Firestore\FirestoreClient;
 use Illuminate\Http\Request;
@@ -39,17 +40,24 @@ class FirebaseAuth
         try {
             // Verificar el token y su revocación.
             try {
-                $verifiedToken = $this->auth->verifyIdToken(
-                    $idToken,
-                    true
-                );
+                $identity = app(FirebaseIdentityService::class)
+                    ->verify(
+                        $this->auth,
+                        $idToken
+                    );
             } catch (FailedToVerifyToken | RevokedIdToken $e) {
+                if ($e->getMessage() === 'Identidad de usuario invalida.') {
+                    return response()->json([
+                        'message' => 'No se pudo identificar al usuario.',
+                    ], 401);
+                }
+
                 return response()->json([
                     'message' => 'Token de autenticación inválido, expirado o revocado.',
                 ], 401);
             }
 
-            $uid = $verifiedToken->claims()->get('sub');
+            $uid = $identity['uid'];
 
             if (!is_string($uid) || $uid === '') {
                 return response()->json([
@@ -58,7 +66,7 @@ class FirebaseAuth
             }
 
             // Comprobar el estado de la cuenta en Firebase.
-            $firebaseUser = $this->auth->getUser($uid);
+            $firebaseUser = $identity['user'];
 
             if ($firebaseUser->disabled) {
                 return response()->json([

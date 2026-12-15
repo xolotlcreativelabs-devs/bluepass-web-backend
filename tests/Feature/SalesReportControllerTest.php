@@ -163,7 +163,8 @@ class SalesReportControllerTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $uid,
-                ], '')
+                'auth_time' => time() - 60,
+            ], '')
             );
 
         $user = UserRecord::fromResponseData([
@@ -177,7 +178,7 @@ class SalesReportControllerTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('sales-report-test-token', true)
+            ->with('sales-report-test-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

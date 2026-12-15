@@ -165,7 +165,8 @@ class SellerDashboardControllerTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $uid,
-                ], '')
+                'auth_time' => time() - 60,
+            ], '')
             );
 
         $user = UserRecord::fromResponseData([
@@ -179,7 +180,7 @@ class SellerDashboardControllerTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('seller-dashboard-test-token', true)
+            ->with('seller-dashboard-test-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

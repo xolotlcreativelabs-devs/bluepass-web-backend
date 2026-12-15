@@ -2,59 +2,88 @@
 
 namespace Tests\Feature;
 
+use Kreait\Firebase\Auth\UserRecord;
 use Kreait\Firebase\Contract\Auth;
-use Kreait\Firebase\Exception\Auth\RevokedIdToken;
+use Lcobucci\JWT\Token\DataSet;
 use Lcobucci\JWT\UnencryptedToken;
 use Mockery;
 use Tests\TestCase;
 
 class AuthSessionTest extends TestCase
 {
-    /**
-     * Comprobar que el inicio de sesión requiere un token de Firebase.
-     */
     public function test_session_requires_a_firebase_token(): void
     {
-        $response = $this->postJson('/api/auth/session', []);
+        $response = $this->postJson(
+            '/api/auth/session',
+            []
+        );
 
         $response->assertStatus(422)
             ->assertJsonValidationErrors(['idToken']);
     }
 
-    /**
-     * Comprobar que Laravel rechaza tokens inválidos.
-     */
     public function test_session_rejects_an_invalid_token(): void
     {
-        $response = $this->postJson('/api/auth/session', [
-            'idToken' => 'token-invalido-de-prueba',
-        ]);
+        $response = $this->postJson(
+            '/api/auth/session',
+            [
+                'idToken' => 'token-invalido-de-prueba',
+            ]
+        );
 
         $response->assertStatus(401);
     }
 
-    /**
-     * Comprobar que un token revocado devuelve HTTP 401 y no HTTP 500.
-     */
     public function test_session_rejects_a_revoked_firebase_token(): void
     {
-        // Crear un token ficticio para simular la revocación.
-        $token = Mockery::mock(UnencryptedToken::class);
+        $uid = 'revoked-session-test-user';
 
-        // Simular Firebase Authentication sin conectar con usuarios reales.
+        $now = time();
+
+        $token = Mockery::mock(
+            UnencryptedToken::class
+        );
+
+        $token->shouldReceive('claims')
+            ->andReturn(new DataSet([
+                'sub' => $uid,
+                'auth_time' => $now - 600,
+            ], ''));
+
+        $user = UserRecord::fromResponseData([
+            'localId' => $uid,
+            'email' => 'revoked@example.test',
+            'emailVerified' => true,
+            'disabled' => false,
+            'createdAt' => '1700000000000',
+            'validSince' => (string) ($now - 300),
+        ]);
+
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
             ->once()
-            ->with('token-revocado-de-prueba', true)
-            ->andThrow(
-                new RevokedIdToken($token)
-            );
+            ->with('token-revocado-de-prueba', false)
+            ->andReturn($token);
 
-        // Sustituir Firebase Authentication por la simulación.
+        $auth->shouldReceive('getUser')
+            ->once()
+            ->with($uid)
+            ->andReturn($user);
+
         $this->app->instance(Auth::class, $auth);
 
-        // Comprobar que Laravel rechaza el token revocado.
+        $firestore = Mockery::mock(
+            \Google\Cloud\Firestore\FirestoreClient::class
+        );
+
+        $firestore->shouldNotReceive('collection');
+
+        $this->app->instance(
+            \Google\Cloud\Firestore\FirestoreClient::class,
+            $firestore
+        );
+
         $this->postJson('/api/auth/session', [
             'idToken' => 'token-revocado-de-prueba',
         ])

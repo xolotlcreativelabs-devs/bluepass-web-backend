@@ -117,7 +117,8 @@ class AdminSupportActionIntegrationTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $uid,
-                ], '')
+                'auth_time' => time() - 60,
+            ], '')
             );
 
         $user = UserRecord::fromResponseData([
@@ -131,7 +132,7 @@ class AdminSupportActionIntegrationTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with($tokenValue, true)
+            ->with($tokenValue, false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

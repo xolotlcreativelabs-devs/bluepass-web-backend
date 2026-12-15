@@ -11,7 +11,6 @@ use Illuminate\Support\Facades\Route;
 use Kreait\Firebase\Auth\UserRecord;
 use Kreait\Firebase\Contract\Auth;
 use Kreait\Firebase\Exception\Auth\FailedToVerifyToken;
-use Kreait\Firebase\Exception\Auth\RevokedIdToken;
 use Lcobucci\JWT\Token\DataSet;
 use Lcobucci\JWT\UnencryptedToken;
 use Mockery;
@@ -70,7 +69,7 @@ class FirebaseAuthMiddlewareTest extends TestCase
 
         $auth->shouldReceive('verifyIdToken')
             ->once()
-            ->with('token-invalido', true)
+            ->with('token-invalido', false)
             ->andThrow(new FailedToVerifyToken('Token inválido.'));
 
         $auth->shouldNotReceive('getUser');
@@ -96,16 +95,38 @@ class FirebaseAuthMiddlewareTest extends TestCase
      */
     public function test_middleware_rejects_revoked_token(): void
     {
+        $uid = 'revoked-test-user';
+        $now = time();
+
         $token = Mockery::mock(UnencryptedToken::class);
+
+        $token->shouldReceive('claims')
+            ->once()
+            ->andReturn(new DataSet([
+                'sub' => $uid,
+                'auth_time' => $now - 600,
+            ], ''));
+
+        $user = UserRecord::fromResponseData([
+            'localId' => $uid,
+            'email' => 'revoked@example.test',
+            'emailVerified' => true,
+            'disabled' => false,
+            'createdAt' => '1700000000000',
+            'validSince' => (string) ($now - 300),
+        ]);
 
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
             ->once()
-            ->with('token-revocado', true)
-            ->andThrow(new RevokedIdToken($token));
+            ->with('token-revocado', false)
+            ->andReturn($token);
 
-        $auth->shouldNotReceive('getUser');
+        $auth->shouldReceive('getUser')
+            ->once()
+            ->with($uid)
+            ->andReturn($user);
 
         $this->app->instance(Auth::class, $auth);
 
@@ -136,7 +157,7 @@ class FirebaseAuthMiddlewareTest extends TestCase
 
         $auth->shouldReceive('verifyIdToken')
             ->once()
-            ->with('token-sin-uid', true)
+            ->with('token-sin-uid', false)
             ->andReturn($token);
 
         $auth->shouldNotReceive('getUser');
@@ -322,7 +343,7 @@ class FirebaseAuthMiddlewareTest extends TestCase
 
         $auth->shouldReceive('verifyIdToken')
             ->once()
-            ->with('token-invalido', true)
+            ->with('token-invalido', false)
             ->andThrow(new FailedToVerifyToken('Token inválido.'));
 
         $auth->shouldNotReceive('getUser');
@@ -375,6 +396,7 @@ class FirebaseAuthMiddlewareTest extends TestCase
             ->once()
             ->andReturn(new DataSet([
                 'sub' => $uid,
+                'auth_time' => time() - 60,
             ], ''));
 
         $user = UserRecord::fromResponseData([
@@ -389,7 +411,7 @@ class FirebaseAuthMiddlewareTest extends TestCase
 
         $auth->shouldReceive('verifyIdToken')
             ->once()
-            ->with('token-ficticio', true)
+            ->with('token-ficticio', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

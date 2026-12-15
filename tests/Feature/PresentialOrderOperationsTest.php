@@ -140,7 +140,9 @@ class PresentialOrderOperationsTest extends TestCase
 
         $token->shouldReceive('claims')
             ->andReturn(
-                new DataSet(['sub' => $uid], '')
+                new DataSet(['sub' => $uid,
+                'auth_time' => time() - 60,
+            ], '')
             );
 
         $user = UserRecord::fromResponseData([
@@ -154,7 +156,7 @@ class PresentialOrderOperationsTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('presential-test-token', true)
+            ->with('presential-test-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

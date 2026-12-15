@@ -119,7 +119,9 @@ class PanelSalesQueryIntegrationTest extends TestCase
 
         $token->shouldReceive('claims')
             ->andReturn(
-                new DataSet(['sub' => $uid], '')
+                new DataSet(['sub' => $uid,
+                'auth_time' => time() - 60,
+            ], '')
             );
 
         $user = UserRecord::fromResponseData([
@@ -133,7 +135,7 @@ class PanelSalesQueryIntegrationTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('hu21-test-token', true)
+            ->with('hu21-test-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

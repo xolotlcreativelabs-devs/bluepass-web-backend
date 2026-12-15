@@ -201,6 +201,7 @@ class PrivateModerationIntegrationTest extends TestCase
         $token->shouldReceive('claims')
             ->andReturn(new DataSet([
                 'sub' => $uid,
+                'auth_time' => time() - 60,
             ], ''));
 
         $user = UserRecord::fromResponseData([
@@ -214,7 +215,7 @@ class PrivateModerationIntegrationTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('hu17-moderation-token', true)
+            ->with('hu17-moderation-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

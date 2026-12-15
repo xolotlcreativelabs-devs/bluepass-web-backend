@@ -136,7 +136,8 @@ class CustomerRoleProtectionTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $uid,
-                ], '')
+                'auth_time' => time() - 60,
+            ], '')
             );
 
         $user = UserRecord::fromResponseData([
@@ -150,7 +151,7 @@ class CustomerRoleProtectionTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('role-protection-test-token', true)
+            ->with('role-protection-test-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

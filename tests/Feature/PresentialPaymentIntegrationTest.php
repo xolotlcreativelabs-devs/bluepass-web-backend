@@ -166,6 +166,7 @@ class PresentialPaymentIntegrationTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $uid,
+                    'auth_time' => time() - 60,
                 ], '')
             );
 
@@ -180,7 +181,7 @@ class PresentialPaymentIntegrationTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('presential-payment-test-token', true)
+            ->with('presential-payment-test-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

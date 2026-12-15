@@ -535,6 +535,7 @@ class NewsCategoryIntegrationTest extends TestCase
         $token->shouldReceive('claims')
             ->andReturn(new DataSet([
                 'sub' => $this->uid,
+                'auth_time' => time() - 60,
             ], ''));
 
         $user = UserRecord::fromResponseData([
@@ -548,7 +549,7 @@ class NewsCategoryIntegrationTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('token-prueba', true)
+            ->with('token-prueba', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

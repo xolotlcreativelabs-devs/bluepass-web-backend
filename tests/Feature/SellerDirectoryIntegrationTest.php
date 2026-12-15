@@ -217,7 +217,9 @@ class SellerDirectoryIntegrationTest extends TestCase
 
         $token->shouldReceive('claims')
             ->andReturn(
-                new DataSet(['sub' => $uid], '')
+                new DataSet(['sub' => $uid,
+                'auth_time' => time() - 60,
+            ], '')
             );
 
         $user = UserRecord::fromResponseData([
@@ -231,7 +233,7 @@ class SellerDirectoryIntegrationTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('seller-directory-token', true)
+            ->with('seller-directory-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

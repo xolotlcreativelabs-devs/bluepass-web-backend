@@ -198,7 +198,8 @@ class ReviewRestoreIntegrationTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $uid,
-                ], '')
+                'auth_time' => time() - 60,
+            ], '')
             );
 
         $user = UserRecord::fromResponseData([
@@ -212,7 +213,7 @@ class ReviewRestoreIntegrationTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('review-restore-test-token', true)
+            ->with('review-restore-test-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

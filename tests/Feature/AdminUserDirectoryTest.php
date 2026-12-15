@@ -126,7 +126,8 @@ class AdminUserDirectoryTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $uid,
-                ], '')
+                'auth_time' => time() - 60,
+            ], '')
             );
 
         $user = UserRecord::fromResponseData([
@@ -140,7 +141,7 @@ class AdminUserDirectoryTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('directory-test-token', true)
+            ->with('directory-test-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

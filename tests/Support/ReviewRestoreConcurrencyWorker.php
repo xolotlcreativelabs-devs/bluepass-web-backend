@@ -90,6 +90,7 @@ try {
         ->andReturn(
             new DataSet([
                 'sub' => $adminId,
+                'auth_time' => time() - 60,
             ], '')
         );
 
@@ -104,7 +105,7 @@ try {
     $auth = Mockery::mock(Auth::class);
 
     $auth->shouldReceive('verifyIdToken')
-        ->with('review-restore-concurrency-token', true)
+        ->with('review-restore-concurrency-token', false)
         ->andReturn($token);
 
     $auth->shouldReceive('getUser')

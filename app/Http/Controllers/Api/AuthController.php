@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\FirebaseIdentityService;
 use App\Services\PresentialBuyerService;
 use Google\Cloud\Firestore\FirestoreClient;
 use Illuminate\Http\JsonResponse;
@@ -37,10 +38,11 @@ class AuthController extends Controller
 
         try {
             try {
-                $verifiedToken = $auth->verifyIdToken(
-                    $data['idToken'],
-                    true
-                );
+                $identity = app(FirebaseIdentityService::class)
+                    ->verify(
+                        $auth,
+                        $data['idToken']
+                    );
 
             } catch (
                 FailedToVerifyToken |
@@ -51,7 +53,7 @@ class AuthController extends Controller
                 ], 401);
             }
 
-            $claims = $verifiedToken->claims();
+            $claims = $identity['claims'];
 
             // Identidad obtenida exclusivamente del token.
             $uid = $claims->get('sub');
@@ -88,7 +90,7 @@ class AuthController extends Controller
             $isGoogle = $provider === 'google.com';
 
             // Consultar la cuenta real de Firebase Authentication.
-            $firebaseUser = $auth->getUser($uid);
+            $firebaseUser = $identity['user'];
 
             if ($firebaseUser->disabled) {
                 return $this->respond([

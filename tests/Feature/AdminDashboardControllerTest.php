@@ -162,7 +162,8 @@ class AdminDashboardControllerTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $uid,
-                ], '')
+                'auth_time' => time() - 60,
+            ], '')
             );
 
         $user = UserRecord::fromResponseData([
@@ -176,7 +177,7 @@ class AdminDashboardControllerTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('dashboard-test-token', true)
+            ->with('dashboard-test-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')

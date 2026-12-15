@@ -211,7 +211,8 @@ class EventStaffReactivationIntegrationTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $uid,
-                ], '')
+                'auth_time' => time() - 60,
+            ], '')
             );
 
         $user = UserRecord::fromResponseData([
@@ -227,7 +228,7 @@ class EventStaffReactivationIntegrationTest extends TestCase
         $auth->shouldReceive('verifyIdToken')
             ->with(
                 'reactivation-integration-test-token',
-                true
+                false
             )
             ->andReturn($token);
 

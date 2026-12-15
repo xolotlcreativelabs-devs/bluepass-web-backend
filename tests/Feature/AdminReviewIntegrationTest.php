@@ -254,7 +254,8 @@ class AdminReviewIntegrationTest extends TestCase
             ->andReturn(
                 new DataSet([
                     'sub' => $uid,
-                ], '')
+                'auth_time' => time() - 60,
+            ], '')
             );
 
         $user = UserRecord::fromResponseData([
@@ -268,7 +269,7 @@ class AdminReviewIntegrationTest extends TestCase
         $auth = Mockery::mock(Auth::class);
 
         $auth->shouldReceive('verifyIdToken')
-            ->with('admin-review-test-token', true)
+            ->with('admin-review-test-token', false)
             ->andReturn($token);
 
         $auth->shouldReceive('getUser')
