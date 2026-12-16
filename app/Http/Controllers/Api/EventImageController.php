@@ -763,7 +763,10 @@ class EventImageController extends Controller
                 ],
             ]);
         } finally {
-            fclose($stream);
+            // Storage puede haber cerrado el recurso.
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
         }
     }
 
