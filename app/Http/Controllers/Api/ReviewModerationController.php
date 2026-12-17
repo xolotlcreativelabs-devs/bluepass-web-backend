@@ -74,7 +74,7 @@ class ReviewModerationController extends Controller
                 ->collection('audit_logs')
                 ->newDocument();
 
-            $result = $firestore->runTransaction(
+            $result = \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $eventReference,
                     $reviewReference,

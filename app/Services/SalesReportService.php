@@ -165,6 +165,10 @@ class SalesReportService
             'byStatus' => array_fill_keys($states, 0),
             'confirmedOrders' => 0,
             'confirmedTicketQuantity' => 0,
+            'confirmedGeneralQuantity' => 0,
+            'confirmedNumberedQuantity' => 0,
+            'confirmedLegacyQuantity' => 0,
+            'inconsistentAccessQuantity' => 0,
             'currency' => 'MXN',
             'subtotal' => 0,
             'fees' => 0,
@@ -329,6 +333,39 @@ class SalesReportService
                             $summary['confirmedTicketQuantity'],
                             $order['quantity']
                         );
+
+                    if (($order['source'] ?? null) === 'seat_map') {
+                        try {
+                            $access = app(
+                                CommercialAccessPresenter::class
+                            )->order($order);
+
+                            $summary['confirmedGeneralQuantity'] =
+                                $this->safeAdd(
+                                    $summary['confirmedGeneralQuantity'],
+                                    $access['generalQuantity']
+                                );
+
+                            $summary['confirmedNumberedQuantity'] =
+                                $this->safeAdd(
+                                    $summary['confirmedNumberedQuantity'],
+                                    $access['numberedQuantity']
+                                );
+
+                        } catch (\DomainException $exception) {
+                            $summary['inconsistentAccessQuantity'] =
+                                $this->safeAdd(
+                                    $summary['inconsistentAccessQuantity'],
+                                    $order['quantity']
+                                );
+                        }
+                    } else {
+                        $summary['confirmedLegacyQuantity'] =
+                            $this->safeAdd(
+                                $summary['confirmedLegacyQuantity'],
+                                $order['quantity']
+                            );
+                    }
 
                     foreach (['subtotal', 'fees'] as $field) {
                         $summary[$field] = $this->safeAdd(
@@ -898,7 +935,26 @@ class SalesReportService
 
         $channel = $order['channel'] ?? null;
 
+        // BLUEPASS_COMMERCIAL_REPORT_ACCESS
+
+        $access = [];
+
+        try {
+            $access = app(
+                CommercialAccessPresenter::class
+            )->order($order);
+        } catch (\DomainException $exception) {
+            $access = [
+                'source' => 'seat_map',
+                'mapRevision' => null,
+                'generalQuantity' => null,
+                'numberedQuantity' => null,
+                'accessDataInconsistent' => true,
+            ];
+        }
+
         return [
+            ...$access,
             'orderId' => $orderId,
             'eventId' => $this->validId(
                 $order['eventId'] ?? null

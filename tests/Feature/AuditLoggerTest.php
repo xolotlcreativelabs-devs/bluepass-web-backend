@@ -431,6 +431,230 @@ class AuditLoggerTest extends TestCase
     /**
      * Preparar Firestore para una auditoría exitosa.
      */
+    public function test_commercial_audit_accepts_publication_fields(): void
+    {
+        $fields = [
+            'status',
+            'accessInventory',
+            'ticketTypes',
+            'seatMaps',
+        ];
+
+        $logger = new AuditLogger();
+
+        foreach (['seller', 'admin'] as $role) {
+            $data = $logger->prepare(
+                'published',
+                'events',
+                'commercial-event',
+                'authorized-user',
+                $role,
+                $fields
+            );
+
+            $this->assertIsArray($data);
+            $this->assertSame($fields, $data['changedFields']);
+            $this->assertSame($role, $data['actorRole']);
+            $this->assertSame('success', $data['result']);
+            $this->assertSame(1, $data['schemaVersion']);
+            $this->assertCount(9, $data);
+        }
+    }
+
+    public function test_commercial_audit_accepts_suspension_fields(): void
+    {
+        $fields = [
+            'status',
+            'accessInventory',
+            'ticketTypes',
+        ];
+
+        $logger = new AuditLogger();
+
+        foreach (['seller', 'admin'] as $role) {
+            $data = $logger->prepare(
+                'unpublished',
+                'events',
+                'commercial-event',
+                'authorized-user',
+                $role,
+                $fields
+            );
+
+            $this->assertIsArray($data);
+            $this->assertSame($fields, $data['changedFields']);
+            $this->assertSame('unpublished', $data['action']);
+            $this->assertSame($role, $data['actorRole']);
+
+            $this->assertNotContains(
+                'seatMaps',
+                $data['changedFields']
+            );
+        }
+    }
+
+    public function test_commercial_audit_accepts_admin_cancellation(): void
+    {
+        $fields = [
+            'status',
+            'accessInventory',
+            'ticketTypes',
+        ];
+
+        $data = (new AuditLogger())->prepare(
+            'cancelled',
+            'events',
+            'commercial-event',
+            'authorized-admin',
+            'admin',
+            $fields
+        );
+
+        $this->assertIsArray($data);
+        $this->assertSame('cancelled', $data['action']);
+        $this->assertSame('admin', $data['actorRole']);
+        $this->assertSame($fields, $data['changedFields']);
+        $this->assertSame('success', $data['result']);
+    }
+
+    public function test_commercial_audit_rejects_seller_cancellation(): void
+    {
+        $logger = new AuditLogger();
+
+        foreach ([
+            ['status'],
+            [
+                'status',
+                'accessInventory',
+                'ticketTypes',
+            ],
+        ] as $fields) {
+            $this->assertNull(
+                $logger->prepare(
+                    'cancelled',
+                    'events',
+                    'commercial-event',
+                    'seller-user',
+                    'seller',
+                    $fields
+                )
+            );
+        }
+    }
+
+    public function test_commercial_audit_rejects_sensitive_fields(): void
+    {
+        $logger = new AuditLogger();
+
+        $invalidFields = [
+            ['status', 'password'],
+            ['status', 'token'],
+            ['status', 'paymentReference'],
+            ['status', 'qrTokenEncrypted'],
+            [
+                'status',
+                'accessInventory',
+                'ticketTypes',
+                'password',
+            ],
+            ['accessInventory', 'ticketTypes'],
+            ['status', 'status'],
+            ['status', 'unknownField'],
+        ];
+
+        foreach (
+            ['published', 'unpublished', 'cancelled']
+            as $action
+        ) {
+            foreach ($invalidFields as $fields) {
+                $this->assertNull(
+                    $logger->prepare(
+                        $action,
+                        'events',
+                        'commercial-event',
+                        'authorized-admin',
+                        'admin',
+                        $fields
+                    )
+                );
+            }
+        }
+    }
+
+    public function test_commercial_audit_preserves_legacy_cancellation(): void
+    {
+        $logger = new AuditLogger();
+
+        $data = $logger->prepare(
+            'cancelled',
+            'events',
+            'legacy-event',
+            'authorized-admin',
+            'admin',
+            ['status']
+        );
+
+        $this->assertIsArray($data);
+
+        $this->assertSame(
+            ['status'],
+            $data['changedFields']
+        );
+
+        $this->assertSame(
+            'cancelled',
+            $data['action']
+        );
+    }
+
+    public function test_commercial_audit_rejects_other_resource_cancellation(): void
+    {
+        $logger = new AuditLogger();
+
+        foreach (
+            ['news', 'reviews', 'users', 'staffAssignments']
+            as $resource
+        ) {
+            $this->assertNull(
+                $logger->prepare(
+                    'cancelled',
+                    $resource,
+                    'foreign-resource',
+                    'authorized-admin',
+                    'admin',
+                    [
+                        'status',
+                        'accessInventory',
+                        'ticketTypes',
+                    ]
+                )
+            );
+        }
+    }
+
+    public function test_commercial_audit_rejects_map_changes_during_suspension(): void
+    {
+        $logger = new AuditLogger();
+
+        foreach (['unpublished', 'cancelled'] as $action) {
+            $this->assertNull(
+                $logger->prepare(
+                    $action,
+                    'events',
+                    'commercial-event',
+                    'authorized-admin',
+                    'admin',
+                    [
+                        'status',
+                        'accessInventory',
+                        'ticketTypes',
+                        'seatMaps',
+                    ]
+                )
+            );
+        }
+    }
+
     private function mockSuccessfulAudit(
         array $expected
     ): FirestoreClient {

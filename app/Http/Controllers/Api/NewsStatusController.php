@@ -85,7 +85,7 @@ class NewsStatusController extends Controller
                 ->document($id);
 
             // Consultar y modificar los datos en una transacción.
-            $result = $firestore->runTransaction(
+            $result = \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $firestore,
                     $document,

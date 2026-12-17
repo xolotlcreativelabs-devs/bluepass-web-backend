@@ -481,7 +481,7 @@ class PurchaseEmailProcessorService
             $attempt++
         ) {
             try {
-                return $this->firestore->runTransaction(
+                return \App\Services\FirestoreProtectedTransactionRunner::run($this->firestore,
                     $callback
                 );
             } catch (AbortedException $exception) {

@@ -119,7 +119,7 @@ class TicketIssuanceService
             $attempt++
         ) {
             try {
-                return $this->firestore->runTransaction(
+                return \App\Services\FirestoreProtectedTransactionRunner::run($this->firestore,
                     function (Transaction $transaction) use (
                         $orderDocument,
                         $paymentDocument,
@@ -415,6 +415,19 @@ class TicketIssuanceService
         ) {
             throw new RuntimeException(
                 'La reserva o el inventario son invalidos.'
+            );
+        }
+
+        // BLUEPASS_TRADITIONAL_ISSUANCE_GUARD
+
+        if (
+            ($order['source'] ?? null) === 'seat_map' ||
+            ($reservation['source'] ?? null) === 'seat_map' ||
+            ($inventory['source'] ?? null) === 'seat_map'
+        ) {
+            throw new \DomainException(
+                'El pedido requiere emision comercial de asientos.',
+                409
             );
         }
 

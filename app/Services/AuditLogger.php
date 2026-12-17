@@ -58,15 +58,63 @@ class AuditLogger
         }
 
         // Cancelar eventos es una operacion administrativa.
+        // BLUEPASS_COMMERCIAL_STATUS_AUDIT
+
+        $commercialPublicationFields = [
+            'status',
+            'accessInventory',
+            'ticketTypes',
+            'seatMaps',
+        ];
+
+        $commercialSuspensionFields = [
+            'status',
+            'accessInventory',
+            'ticketTypes',
+        ];
+
         if (
             $action === 'cancelled' &&
             (
                 $resourceType !== 'events' ||
                 $actorRole !== 'admin' ||
-                $changedFields !== ['status']
+                !in_array(
+                    $changedFields,
+                    [
+                        ['status'],
+                        $commercialSuspensionFields,
+                    ],
+                    true
+                )
             )
         ) {
             return null;
+        }
+
+        if (
+            $resourceType === 'events' &&
+            in_array(
+                $action,
+                ['published', 'unpublished', 'cancelled'],
+                true
+            )
+        ) {
+            $allowedStatusChanges = [
+                ['status'],
+                $action === 'published'
+                    ? $commercialPublicationFields
+                    : $commercialSuspensionFields,
+            ];
+
+            if (
+                !in_array(
+                    $changedFields,
+                    $allowedStatusChanges,
+                    true
+                )
+            ) {
+                return null;
+            }
         }
 
         // Archivar noticias es una operacion administrativa.
@@ -185,6 +233,19 @@ class AuditLogger
             'imageMimeType',
             'images',
         ];
+
+        if (
+            $resourceType === 'events' &&
+            in_array(
+                $action,
+                ['published', 'unpublished', 'cancelled'],
+                true
+            )
+        ) {
+            $allowedFields = $action === 'published'
+                ? $commercialPublicationFields
+                : $commercialSuspensionFields;
+        }
 
         if ($resourceType === 'users') {
             $allowedFields = [

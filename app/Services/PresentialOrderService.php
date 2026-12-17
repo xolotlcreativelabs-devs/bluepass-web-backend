@@ -43,6 +43,20 @@ class PresentialOrderService
             return $this->failure(422, 'Identificadores invalidos.');
         }
 
+        // BLUEPASS_COMMERCIAL_PRESENTIAL_DISPATCH
+
+        if (array_key_exists('mapRevision', $input)) {
+            return app(
+                SeatMapPresentialOrderService::class
+            )->create(
+                $firestore,
+                $sellerId,
+                $eventId,
+                $idempotencyKey,
+                $input
+            );
+        }
+
         $buyerService = new PresentialBuyerService();
 
         try {
@@ -241,6 +255,15 @@ class PresentialOrderService
                 if ($orderSnapshot->exists()) {
                     $order = $orderSnapshot->data();
 
+                    // BLUEPASS_LEGACY_PRESENTIAL_SOURCE_GUARD
+
+                    if (($order['source'] ?? null) === 'seat_map') {
+                        return $this->failure(
+                            409,
+                            'Commercial order requires seat selection.'
+                        );
+                    }
+
                     if (
                         !is_array($order) ||
                         ($order['sellerId'] ?? null) !== $sellerId ||
@@ -388,6 +411,15 @@ class PresentialOrderService
                         return $this->failure(
                             409,
                             'Tipo de boleto no disponible.'
+                        );
+                    }
+
+                    // BLUEPASS_NUMBERED_PRESENTIAL_LOCK
+
+                    if (($ticket['source'] ?? null) === 'seat_map') {
+                        return $this->failure(
+                            409,
+                            'Este boleto requiere seleccionar los accesos desde el croquis.'
                         );
                     }
 

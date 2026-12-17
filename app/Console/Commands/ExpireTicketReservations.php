@@ -108,7 +108,7 @@ class ExpireTicketReservations extends Command
         FirestoreClient $firestore,
         DocumentReference $reservationDocument
     ): string {
-        return $firestore->runTransaction(
+        return \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
             function (Transaction $transaction) use (
                 $firestore,
                 $reservationDocument
@@ -163,6 +163,25 @@ class ExpireTicketReservations extends Command
                 }
 
                 // Aceptar reservas tradicionales y multiples.
+                // BLUEPASS_COMMERCIAL_EXPIRATION_INTEGRATED
+
+                $commercialRelease = null;
+
+                if (($reservation['source'] ?? null) === 'seat_map') {
+                    $commercialEvent = $firestore
+                        ->collection('events')
+                        ->document($eventId);
+
+                    $commercialRelease = app(
+                        \App\Services\SeatMapReservationReleaseService::class
+                    )->prepare(
+                        $transaction,
+                        $commercialEvent,
+                        $reservationDocument->id(),
+                        $reservation
+                    );
+                }
+
                 $items = (new ReservationItems())
                     ->fromReservation($reservation);
 
@@ -207,6 +226,17 @@ class ExpireTicketReservations extends Command
                     if (!is_array($ticket)) {
                         throw new RuntimeException(
                             'El inventario contiene datos invalidos.'
+                        );
+                    }
+
+                    // BLUEPASS_RELEASE_INVENTORY_SOURCE
+
+                    if (
+                        (($ticket['source'] ?? null) === 'seat_map') !==
+                        ($commercialRelease !== null)
+                    ) {
+                        throw new RuntimeException(
+                            'Reservation inventory source mismatch.'
                         );
                     }
 
@@ -275,6 +305,26 @@ class ExpireTicketReservations extends Command
                         );
                     }
 
+                    if ($commercialRelease !== null) {
+                        // BLUEPASS_RELEASE_ORDER_INTEGRITY
+
+                        app(
+                            \App\Services\SeatMapReleaseOrderValidator::class
+                        )->validate(
+                            $reservation,
+                            $order
+                        );
+                    }
+
+                    if (
+                        ($order['source'] ?? null) === 'seat_map' &&
+                        $commercialRelease === null
+                    ) {
+                        throw new RuntimeException(
+                            'Commercial reservation source mismatch.'
+                        );
+                    }
+
                     if ($isMultiple) {
                         // Comprobar categorias y cantidades del pedido.
                         $orderItems = (new ReservationItems())
@@ -311,7 +361,21 @@ class ExpireTicketReservations extends Command
 
                 // Las escrituras se realizan solo despues
                 // de comprobar todas las categorias.
+                if ($commercialRelease !== null) {
+                    app(
+                        \App\Services\SeatMapReservationReleaseService::class
+                    )->apply(
+                        $transaction,
+                        $commercialRelease,
+                        $now
+                    );
+                }
+
                 foreach ($inventoryUpdates as $typeId => $reserved) {
+
+                    if ($commercialRelease !== null) {
+                        continue;
+                    }
                     $transaction->update(
                         $ticketDocuments[$typeId],
                         [

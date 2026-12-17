@@ -1118,6 +1118,24 @@ class RefundService
                 $saved['method'] ?? null;
         }
 
+        // BLUEPASS_COMMERCIAL_REFUND_CONTEXT
+
+        $commercialValidator = null;
+        $commercialPlan = [];
+
+        if (($order['source'] ?? null) === 'seat_map') {
+            $commercialValidator = app(
+                SeatMapRefundValidator::class
+            );
+
+            $commercialPlan = $commercialValidator->prepare(
+                $transaction,
+                $firestore,
+                $orderId,
+                $order
+            );
+        }
+
         $tickets = [];
 
         foreach ($issuedIds as $position => $ticketId) {
@@ -1152,7 +1170,34 @@ class RefundService
                 );
             }
 
+            $commercialContext = [];
+
+            if ($commercialValidator !== null) {
+                if (!isset($commercialPlan[$position])) {
+                    throw new DomainException(
+                        'La entrada comercial es inconsistente.',
+                        409
+                    );
+                }
+
+                $commercialContext =
+                    $commercialValidator->validateTicket(
+                        $ticket,
+                        $commercialPlan[$position],
+                        $order['mapRevision']
+                    );
+
+            } elseif (
+                ($ticket['source'] ?? null) === 'seat_map'
+            ) {
+                throw new DomainException(
+                    'El origen de la entrada es inconsistente.',
+                    409
+                );
+            }
+
             $tickets[] = [
+                ...$commercialContext,
                 'id' => $ticketId,
                 'ticketTypeId' => $ticket['ticketTypeId'],
                 'position' => $ticket['position'],

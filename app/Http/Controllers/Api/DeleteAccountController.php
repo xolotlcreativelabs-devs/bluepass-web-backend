@@ -94,7 +94,7 @@ class DeleteAccountController extends Controller
                 ->document($uid);
 
             // Bloquear la cuenta mientras se prepara la eliminacion.
-            $result = $firestore->runTransaction(
+            $result = \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $userDocument,
                     $uid
@@ -194,7 +194,7 @@ class DeleteAccountController extends Controller
 
             // Eliminar el perfil solo despues de confirmar
             // que Firebase Authentication elimino la identidad.
-            $firestore->runTransaction(
+            \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $userDocument,
                     $auditDocument,
@@ -417,7 +417,7 @@ class DeleteAccountController extends Controller
         string $uid
     ): bool {
         try {
-            return $firestore->runTransaction(
+            return \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $userDocument,
                     $uid

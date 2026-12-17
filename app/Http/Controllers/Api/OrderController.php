@@ -155,7 +155,7 @@ class OrderController extends Controller
                 $attempt++
             ) {
                 try {
-                    $result = $firestore->runTransaction(
+                    $result = \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                         function (Transaction $transaction) use (
                             $userDocument,
                             $eventDocument,
@@ -228,6 +228,19 @@ class OrderController extends Controller
                             if ($orderSnapshot->exists()) {
                                 $existingOrder = $orderSnapshot->data();
 
+                                // BLUEPASS_LEGACY_ORDER_REPLAY_PROTECTION
+
+                                if (
+                                    is_array($existingOrder) &&
+                                    ($existingOrder['source'] ?? null) === 'seat_map'
+                                ) {
+                                    return [
+                                        'code' => 409,
+                                        'message' =>
+                                            'El pedido requiere el flujo comercial de asientos.',
+                                    ];
+                                }
+
                                 if (
                                     !is_array($existingOrder) ||
                                     ($existingOrder['userId'] ?? null) !== $uid ||
@@ -272,6 +285,16 @@ class OrderController extends Controller
                                     return [
                                         'code' => 409,
                                         'message' => 'La reserva del pedido no es valida.',
+                                    ];
+                                }
+
+                                if (
+                                    ($existingReservation['source'] ?? null) === 'seat_map'
+                                ) {
+                                    return [
+                                        'code' => 409,
+                                        'message' =>
+                                            'La reserva requiere el flujo comercial de asientos.',
                                     ];
                                 }
 
@@ -375,6 +398,17 @@ class OrderController extends Controller
                                     ];
                                 }
 
+                                if (
+                                    ($ticket['source'] ?? null) === 'seat_map' ||
+                                    str_starts_with($typeId, 'map_')
+                                ) {
+                                    return [
+                                        'code' => 409,
+                                        'message' =>
+                                            'El inventario requiere el flujo comercial de asientos.',
+                                    ];
+                                }
+
                                 $inventories[$typeId] = $ticket;
                             }
 
@@ -387,6 +421,19 @@ class OrderController extends Controller
                             }
 
                             $reservation = $reservationSnapshot->data();
+
+                            // BLUEPASS_SEAT_MAP_ORDER_GUARD
+
+                            if (
+                                is_array($reservation) &&
+                                ($reservation['source'] ?? null) === 'seat_map'
+                            ) {
+                                return [
+                                    'code' => 409,
+                                    'message' =>
+                                        'La reserva requiere el flujo comercial de asientos.',
+                                ];
+                            }
 
                             if (!is_array($reservation)) {
                                 return [

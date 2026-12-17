@@ -182,7 +182,7 @@ class NewsController extends Controller
             }
 
             // Guardar la noticia y su auditoría en una transacción.
-            $firestore->runTransaction(
+            \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $document,
                     $auditDocument,
@@ -502,7 +502,7 @@ class NewsController extends Controller
                 ->document($id);
 
             // Consultar permisos y guardar cambios en una transacción.
-            $result = $firestore->runTransaction(
+            $result = \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $firestore,
                     $document,

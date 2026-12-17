@@ -352,5 +352,11 @@
             </footer>
         </article>
     </main>
+    {{-- BLUEPASS_PRINT_ACCESS_COMPONENT --}}
+
+    @include('tickets.commercial-access', [
+        'commercialAccess' => $commercialAccess ?? [],
+    ])
+
 </body>
 </html>

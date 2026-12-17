@@ -112,7 +112,7 @@ class EventImageController extends Controller
             $uploaded = true;
 
             // Consultar y actualizar la portada vigente.
-            $previousPath = $firestore->runTransaction(
+            $previousPath = \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $document,
                     $uid,
@@ -291,7 +291,7 @@ class EventImageController extends Controller
 
             $uploaded = true;
 
-            $firestore->runTransaction(
+            \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $document,
                     $image,
@@ -479,7 +479,7 @@ class EventImageController extends Controller
         $document = $result['document'];
 
         try {
-            $image = $firestore->runTransaction(
+            $image = \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $document,
                     $imageId,
@@ -763,7 +763,10 @@ class EventImageController extends Controller
                 ],
             ]);
         } finally {
-            fclose($stream);
+            // Storage puede haber cerrado el recurso.
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
         }
     }
 

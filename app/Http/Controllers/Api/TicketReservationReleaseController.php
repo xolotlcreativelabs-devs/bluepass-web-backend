@@ -58,7 +58,7 @@ class TicketReservationReleaseController extends Controller
                 ->collection('reservations')
                 ->document($reservationId);
 
-            $result = $firestore->runTransaction(
+            $result = \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $firestore,
                     $eventDocument,
@@ -129,6 +129,21 @@ class TicketReservationReleaseController extends Controller
                     }
 
                     // Interpretar reservas tradicionales y multiples.
+                    // BLUEPASS_COMMERCIAL_RELEASE_INTEGRATED
+
+                    $commercialRelease = null;
+
+                    if (($reservation['source'] ?? null) === 'seat_map') {
+                        $commercialRelease = app(
+                            \App\Services\SeatMapReservationReleaseService::class
+                        )->prepare(
+                            $transaction,
+                            $eventDocument,
+                            $reservationId,
+                            $reservation
+                        );
+                    }
+
                     $items = (new ReservationItems())
                         ->fromReservation($reservation);
 
@@ -169,6 +184,17 @@ class TicketReservationReleaseController extends Controller
                         if (!is_array($ticket)) {
                             throw new RuntimeException(
                                 'Los datos del inventario son invalidos.'
+                            );
+                        }
+
+                        // BLUEPASS_RELEASE_INVENTORY_SOURCE
+
+                        if (
+                            (($ticket['source'] ?? null) === 'seat_map') !==
+                            ($commercialRelease !== null)
+                        ) {
+                            throw new RuntimeException(
+                                'Reservation inventory source mismatch.'
                             );
                         }
 
@@ -243,6 +269,26 @@ class TicketReservationReleaseController extends Controller
                         }
 
                         // Comprobar los tipos de los pedidos mixtos.
+                        if ($commercialRelease !== null) {
+                            // BLUEPASS_RELEASE_ORDER_INTEGRITY
+
+                            app(
+                                \App\Services\SeatMapReleaseOrderValidator::class
+                            )->validate(
+                                $reservation,
+                                $order
+                            );
+                        }
+
+                        if (
+                            ($order['source'] ?? null) === 'seat_map' &&
+                            $commercialRelease === null
+                        ) {
+                            throw new RuntimeException(
+                                'Commercial reservation source mismatch.'
+                            );
+                        }
+
                         if ($isMultiple) {
                             $orderItems = (new ReservationItems())
                                 ->fromReservation($order);
@@ -282,7 +328,22 @@ class TicketReservationReleaseController extends Controller
                         : 'cancelled';
 
                     // Todas las escrituras son transaccionales.
+
+                    if ($commercialRelease !== null) {
+                        app(
+                            \App\Services\SeatMapReservationReleaseService::class
+                        )->apply(
+                            $transaction,
+                            $commercialRelease,
+                            $now
+                        );
+                    }
+
                     foreach ($inventoryUpdates as $typeId => $inventory) {
+
+                        if ($commercialRelease !== null) {
+                            continue;
+                        }
                         $transaction->update(
                             $ticketDocuments[$typeId],
                             [

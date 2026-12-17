@@ -157,7 +157,7 @@ class EventController extends Controller
             }
 
             // Guardar el evento y la auditoría en una transacción.
-            $firestore->runTransaction(
+            \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $document,
                     $auditDocument,
@@ -319,7 +319,7 @@ class EventController extends Controller
                 ->document($id);
 
             // Comprobar permisos y fechas con los datos actuales.
-            $result = $firestore->runTransaction(
+            $result = \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $firestore,
                     $document,
@@ -360,6 +360,28 @@ class EventController extends Controller
                     }
 
                     // Obtener las fechas nuevas o existentes.
+                    // BLUEPASS_COMMERCIAL_DATE_LOCK
+
+                    if (
+                        array_key_exists('date', $data) ||
+                        array_key_exists('endAt', $data) ||
+                        array_key_exists('timezone', $data)
+                    ) {
+                        $inventory = $transaction->snapshot(
+                            $document
+                                ->collection('accessInventory')
+                                ->document('current')
+                        );
+
+                        if ($inventory->exists()) {
+                            return [
+                                'code' => 409,
+                                'message' =>
+                                    'No puedes modificar las fechas de un evento con inventario comercial generado.',
+                            ];
+                        }
+                    }
+
                     $start = $data['date'] ?? ($event['date'] ?? null);
                     $end = $data['endAt'] ?? ($event['endAt'] ?? null);
 

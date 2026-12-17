@@ -73,7 +73,7 @@ class MultiTicketReservationService
             $attempt++
         ) {
             try {
-                return $this->firestore->runTransaction(
+                return \App\Services\FirestoreProtectedTransactionRunner::run($this->firestore,
                     function (Transaction $transaction) use (
                         $userDocument,
                         $eventDocument,
@@ -186,6 +186,15 @@ class MultiTicketReservationService
                                 return $this->failure(
                                     409,
                                     'Uno de los tipos de boleto no esta activo.'
+                                );
+                            }
+
+                            // BLUEPASS_NUMBERED_MULTI_RESERVATION_LOCK
+
+                            if (($ticket['source'] ?? null) === 'seat_map') {
+                                return $this->failure(
+                                    409,
+                                    'Este boleto requiere el flujo de seleccion del croquis.'
                                 );
                             }
 

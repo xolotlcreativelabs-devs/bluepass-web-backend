@@ -37,7 +37,7 @@ class FirestoreTransactionServiceTest extends TestCase
         $firestore->shouldReceive('runTransaction')
             ->once()
             ->with(
-                $callback,
+                Mockery::type(\Closure::class),
                 ['maxRetries' => 1]
             )
             ->andReturn([
@@ -72,7 +72,7 @@ class FirestoreTransactionServiceTest extends TestCase
             ->once()
             ->ordered()
             ->with(
-                $callback,
+                Mockery::type(\Closure::class),
                 ['maxRetries' => 1]
             )
             ->andThrow(
@@ -85,7 +85,7 @@ class FirestoreTransactionServiceTest extends TestCase
             ->once()
             ->ordered()
             ->with(
-                $callback,
+                Mockery::type(\Closure::class),
                 ['maxRetries' => 1]
             )
             ->andReturn('correcto');
@@ -117,7 +117,7 @@ class FirestoreTransactionServiceTest extends TestCase
             ->twice()
             ->ordered()
             ->with(
-                $callback,
+                Mockery::type(\Closure::class),
                 ['maxRetries' => 1]
             )
             ->andThrow(
@@ -130,7 +130,7 @@ class FirestoreTransactionServiceTest extends TestCase
             ->once()
             ->ordered()
             ->with(
-                $callback,
+                Mockery::type(\Closure::class),
                 ['maxRetries' => 1]
             )
             ->andReturn(true);
@@ -158,7 +158,7 @@ class FirestoreTransactionServiceTest extends TestCase
         $firestore->shouldReceive('runTransaction')
             ->times(3)
             ->with(
-                $callback,
+                Mockery::type(\Closure::class),
                 ['maxRetries' => 1]
             )
             ->andThrow(
@@ -197,7 +197,7 @@ class FirestoreTransactionServiceTest extends TestCase
         $firestore->shouldReceive('runTransaction')
             ->once()
             ->with(
-                $callback,
+                Mockery::type(\Closure::class),
                 ['maxRetries' => 1]
             )
             ->andThrow(
@@ -235,7 +235,7 @@ class FirestoreTransactionServiceTest extends TestCase
         $firestore->shouldReceive('runTransaction')
             ->once()
             ->with(
-                $callback,
+                Mockery::type(\Closure::class),
                 ['maxRetries' => 1]
             )
             ->andThrow(
@@ -320,7 +320,7 @@ class FirestoreTransactionServiceTest extends TestCase
         $firestore->shouldReceive('runTransaction')
             ->times(4)
             ->with(
-                $callback,
+                Mockery::type(\Closure::class),
                 ['maxRetries' => 1]
             )
             ->andThrow(

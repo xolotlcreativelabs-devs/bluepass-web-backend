@@ -182,7 +182,7 @@ class EventTicketManagementController extends Controller
                 'updatedAt' => $timestamp,
             ];
 
-            $result = $firestore->runTransaction(
+            $result = \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $eventDocument,
                     $ticketDocument,
@@ -257,6 +257,49 @@ class EventTicketManagementController extends Controller
                         return [
                             'code' => 422,
                             'message' => 'El cierre de venta no puede superar el inicio del evento.',
+                        ];
+                    }
+
+                    // BLUEPASS_MANUAL_TICKET_LOCK
+
+                    $inventory = $transaction->snapshot(
+                        $eventDocument
+                            ->collection('accessInventory')
+                            ->document('current')
+                    );
+
+                    $setup = $transaction->snapshot(
+                        $eventDocument
+                            ->collection('setup')
+                            ->document('draft')
+                    );
+
+                    $configuration = $transaction->snapshot(
+                        $eventDocument
+                            ->collection('accessConfigurations')
+                            ->document('draft')
+                    );
+
+                    $mode = $setup->exists()
+                        ? ($setup->data()['mode'] ?? null)
+                        : null;
+
+                    if (
+                        $inventory->exists() ||
+                        in_array(
+                            $mode,
+                            ['zones', 'numbered', 'mixed'],
+                            true
+                        ) ||
+                        (
+                            $configuration->exists() &&
+                            ($configuration->data()['inventoryGenerated'] ?? false) === true
+                        )
+                    ) {
+                        return [
+                            'code' => 409,
+                            'message' =>
+                                'Los boletos de este evento se administran desde el croquis.',
                         ];
                     }
 

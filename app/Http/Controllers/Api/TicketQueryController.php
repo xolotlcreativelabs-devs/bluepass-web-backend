@@ -277,7 +277,13 @@ class TicketQueryController extends Controller
         string $ticketId,
         array $ticket
     ): array {
+        // BLUEPASS_TICKET_ACCESS_PRESENTATION
+
         return [
+            ...app(
+                \App\Services\CommercialAccessPresenter::class
+            )->ticket($ticket),
+
             'id' => $ticketId,
             'orderId' => $ticket['orderId'] ?? null,
             'eventId' => $ticket['eventId'] ?? null,

@@ -103,7 +103,7 @@ class FavoriteController extends Controller
                 ->document($eventId);
 
             // La transaccion evita crear favoritos duplicados.
-            $result = $firestore->runTransaction(
+            $result = \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $eventDocument,
                     $favoriteDocument,
@@ -205,7 +205,7 @@ class FavoriteController extends Controller
                 ->collection('favorites')
                 ->document($eventId);
 
-            $result = $firestore->runTransaction(
+            $result = \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $favoriteDocument,
                     $eventId

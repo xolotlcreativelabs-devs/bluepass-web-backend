@@ -18,6 +18,7 @@ use Tests\TestCase;
 
 class EventStatusControllerTest extends TestCase
 {
+    use \Tests\Support\MocksCommercialPublication;
     /**
      * Publicar un evento que está en borrador.
      */
@@ -311,7 +312,25 @@ class EventStatusControllerTest extends TestCase
             Transaction::class
         );
 
+        if (
+            in_array(
+                $newStatus,
+                ['unpublished', 'cancelled'],
+                true
+            )
+        ) {
+            $this->mockMissingCommercialInventory(
+                $document,
+                $transaction
+            );
+        }
+
         if ($newStatus === 'published') {
+            $this->mockCommercialPublicationDocuments(
+                $document,
+                $transaction
+            );
+
             $ticketTypes = Mockery::mock(
                 CollectionReference::class
             );

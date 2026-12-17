@@ -22,7 +22,7 @@ class PurchaseTicketAttachmentService
         string $orderId,
         string $recipientEmail
     ): ?string {
-        $data = $this->firestore->runTransaction(
+        $data = \App\Services\FirestoreProtectedTransactionRunner::run($this->firestore,
             function (Transaction $transaction) use (
                 $orderId,
                 $recipientEmail

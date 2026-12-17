@@ -379,6 +379,20 @@ class EventControllerTest extends TestCase
     /**
      * Preparar los datos de prueba.
      */
+    public function test_event_dates_are_locked_with_commercial_inventory(): void
+    {
+        $this->mockUser(
+            'seller',
+            'update-commercial-locked'
+        );
+
+        $this->withToken('token-ficticio')
+            ->patchJson('/api/events/evento-prueba', [
+                'date' => '2027-05-20T19:00:00-06:00',
+            ])
+            ->assertStatus(409);
+    }
+
     private function eventData(): array
     {
         return [
@@ -728,6 +742,49 @@ class EventControllerTest extends TestCase
             ->once()
             ->with($document)
             ->andReturn($snapshot);
+
+        if (in_array(
+            $action,
+            [
+                'update-invalid-end',
+                'update-valid-date',
+                'update-commercial-locked',
+            ],
+            true
+        )) {
+            $inventoryCollection = Mockery::mock(
+                CollectionReference::class
+            );
+
+            $inventoryDocument = Mockery::mock(
+                DocumentReference::class
+            );
+
+            $inventorySnapshot = Mockery::mock(
+                DocumentSnapshot::class
+            );
+
+            $document->shouldReceive('collection')
+                ->once()
+                ->with('accessInventory')
+                ->andReturn($inventoryCollection);
+
+            $inventoryCollection->shouldReceive('document')
+                ->once()
+                ->with('current')
+                ->andReturn($inventoryDocument);
+
+            $transaction->shouldReceive('snapshot')
+                ->once()
+                ->with($inventoryDocument)
+                ->andReturn($inventorySnapshot);
+
+            $inventorySnapshot->shouldReceive('exists')
+                ->once()
+                ->andReturn(
+                    $action === 'update-commercial-locked'
+                );
+        }
 
         $canUpdate = in_array(
             $action,

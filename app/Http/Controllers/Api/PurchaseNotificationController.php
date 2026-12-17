@@ -287,7 +287,7 @@ class PurchaseNotificationController extends Controller
                 ->collection('notifications')
                 ->document($notificationId);
 
-            $result = $firestore->runTransaction(
+            $result = \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function ($transaction) use (
                     $notificationDocument,
                     $uid,
