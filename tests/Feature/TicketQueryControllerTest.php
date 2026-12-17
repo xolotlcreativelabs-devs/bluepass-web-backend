@@ -355,6 +355,42 @@ class TicketQueryControllerTest extends TestCase
     /**
      * No entregar QR de boletos utilizados.
      */
+    public function test_cancelled_ticket_cannot_get_qr(): void
+    {
+        $this->firestore
+            ->collection('tickets')
+            ->document($this->usedTicketId)
+            ->update([
+                [
+                    'path' => 'status',
+                    'value' => 'cancelled',
+                ],
+                [
+                    'path' => 'usedAt',
+                    'value' => null,
+                ],
+            ]);
+
+        $response = $this->controller->qr(
+            $this->customerRequest($this->buyerId),
+            $this->usedTicketId,
+            $this->firestore
+        );
+
+        $this->assertSame(
+            409,
+            $response->getStatusCode()
+        );
+
+        $body = $response->getData(true);
+
+        $this->assertArrayNotHasKey(
+            'qrValue',
+            $body
+        );
+    }
+
+
     public function test_used_ticket_cannot_get_qr(): void
     {
         $response = $this->controller->qr(

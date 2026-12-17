@@ -45,7 +45,13 @@ class OrderReceiptService
             $buyer = [];
         }
 
+        // BLUEPASS_COMMERCIAL_RECEIPT
+
         return [
+            ...app(
+                CommercialAccessPresenter::class
+            )->order($order),
+
             'orderId' => $orderId,
             'eventId' => $order['eventId'] ?? null,
             'sellerId' => $order['sellerId'] ?? null,
@@ -160,6 +166,12 @@ class OrderReceiptService
 
         foreach ($order['items'] as $item) {
             $items[] = [
+                ...(
+                    ($order['source'] ?? null) === 'seat_map'
+                        ? app(CommercialAccessPresenter::class)->item($item)
+                        : []
+                ),
+
                 'ticketTypeId' => $item['ticketTypeId'],
                 'quantity' => $item['quantity'],
                 'unitPrice' => $item['unitPrice'],

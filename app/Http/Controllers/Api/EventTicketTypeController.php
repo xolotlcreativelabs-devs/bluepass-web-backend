@@ -69,6 +69,18 @@ class EventTicketTypeController extends Controller
 
                 $data = $document->data();
 
+                // BLUEPASS_LEGACY_PUBLIC_ACCESS_GUARD
+
+                if (
+                    is_array($data) &&
+                    (
+                        ($data['source'] ?? null) === 'seat_map' ||
+                        str_starts_with($document->id(), 'map_')
+                    )
+                ) {
+                    continue;
+                }
+
                 if (
                     !is_array($data) ||
                     ($data['status'] ?? null) !== 'active'

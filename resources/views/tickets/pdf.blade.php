@@ -101,6 +101,32 @@
             color: #172b4d;
         }
 
+        /* BLUEPASS_PDF_SEAT_DETAILS */
+
+        .seat-information {
+            margin-top: 12px;
+            padding: 12px;
+            border: 1px solid #c8dff5;
+            background: #f0f7ff;
+            color: #052D80;
+        }
+
+        .seat-information-table {
+            width: 100%;
+            border-collapse: collapse;
+            table-layout: fixed;
+        }
+
+        .seat-information-table td {
+            padding: 5px;
+            vertical-align: top;
+            word-wrap: break-word;
+        }
+
+        .seat-information .value {
+            font-size: 13px;
+        }
+
         .ticket-number {
             margin-top: 14px;
             background: #edf3fb;
@@ -311,6 +337,57 @@
                 </tr>
 
             </table>
+
+            @if (($entry['accessKind'] ?? null) === 'numbered')
+
+                <div class="seat-information">
+
+                    <div class="eyebrow">
+                        Asiento asignado
+                    </div>
+
+                    <table class="seat-information-table">
+                        <tr>
+                            <td>
+                                <div class="label">Seccion</div>
+                                <div class="value">
+                                    {{ $entry['seat']['sectionName'] }}
+                                </div>
+                            </td>
+
+                            <td>
+                                <div class="label">Fila</div>
+                                <div class="value">
+                                    {{ $entry['seat']['row'] }}
+                                </div>
+                            </td>
+
+                            <td>
+                                <div class="label">Asiento</div>
+                                <div class="value">
+                                    {{ $entry['seat']['number'] }}
+                                </div>
+                            </td>
+                        </tr>
+                    </table>
+
+                </div>
+
+            @elseif (($entry['accessKind'] ?? null) === 'general')
+
+                <div class="seat-information">
+
+                    <div class="eyebrow">
+                        Acceso general
+                    </div>
+
+                    <div class="value">
+                        Sin asiento asignado
+                    </div>
+
+                </div>
+
+            @endif
 
             <div class="ticket-number">
 

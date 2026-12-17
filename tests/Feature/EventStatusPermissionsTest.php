@@ -18,6 +18,7 @@ use Tests\TestCase;
 
 class EventStatusPermissionsTest extends TestCase
 {
+    use \Tests\Support\MocksCommercialPublication;
     /**
      * Un vendedor no puede publicar eventos ajenos.
      */
@@ -323,7 +324,26 @@ class EventStatusPermissionsTest extends TestCase
             Transaction::class
         );
 
+        if (
+            $canUpdate &&
+            in_array(
+                $requestedStatus,
+                ['unpublished', 'cancelled'],
+                true
+            )
+        ) {
+            $this->mockMissingCommercialInventory(
+                $eventDocument,
+                $transaction
+            );
+        }
+
         if ($canUpdate && $requestedStatus === 'published') {
+            $this->mockCommercialPublicationDocuments(
+                $eventDocument,
+                $transaction
+            );
+
             $ticketTypes = Mockery::mock(
                 CollectionReference::class
             );

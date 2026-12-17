@@ -83,6 +83,11 @@ class MultiTicketIssuanceService
                         $paymentReference,
                         $presentialPayment
                     ): array {
+                        // BLUEPASS_ATOMIC_ISSUANCE_GUARD
+
+                        (new FirestoreAtomicTransactionGuard())
+                            ->protect($transaction);
+
                         return $this->processTransaction(
                             $transaction,
                             $orderDocument,
@@ -210,6 +215,24 @@ class MultiTicketIssuanceService
 
         // Autorizar el cobro presencial dentro de la transaccion.
         $authorizedPresentialPayment = null;
+
+        // BLUEPASS_COMMERCIAL_PAYMENT_AUTHORIZATION
+
+        if (
+            ($order['source'] ?? null) === 'seat_map' &&
+            ($order['channel'] ?? null) === 'presencial' &&
+            (
+                $presentialPayment === null ||
+                !SeatMapPresentialEnvironment::isEnabled(
+                    $this->firestore
+                )
+            )
+        ) {
+            throw new \DomainException(
+                'Authorized commercial payment is required.',
+                403
+            );
+        }
 
         if ($presentialPayment !== null) {
             $authorizedPresentialPayment = app(
@@ -395,6 +418,70 @@ class MultiTicketIssuanceService
         $quantity = $validation['quantity'];
         $validatedItems = $validation['items'];
 
+        // BLUEPASS_COMMERCIAL_ISSUANCE
+
+        $commercialOrder =
+            ($order['source'] ?? null) === 'seat_map';
+
+        $commercialReservation =
+            ($reservation['source'] ?? null) === 'seat_map';
+
+        if ($commercialOrder !== $commercialReservation) {
+            throw new \DomainException(
+                'El pedido y la reserva tienen origenes incompatibles.',
+                409
+            );
+        }
+
+        $commercialSale = null;
+
+        if ($commercialOrder) {
+
+            $channel = $order['channel'] ?? null;
+
+            $onlineAuthorized =
+                $channel === 'online' &&
+                $presentialPayment === null;
+
+            $presentialAuthorized =
+                $channel === 'presencial' &&
+                $presentialPayment !== null &&
+                $authorizedPresentialPayment !== null &&
+                ($reservation['channel'] ?? null) === 'presencial' &&
+                SeatMapPresentialEnvironment::isEnabled(
+                    $this->firestore
+                );
+
+            if (!$onlineAuthorized && !$presentialAuthorized) {
+                throw new \DomainException(
+                    'Commercial payment channel is not authorized.',
+                    403
+                );
+            }
+
+            $commercialSale = app(
+                SeatMapSaleService::class
+            )->prepare(
+                $transaction,
+                $eventDocument,
+                $orderId,
+                $reservationId,
+                $order,
+                $reservation,
+                $now
+            );
+
+            if (
+                $commercialSale['quantity'] !== $quantity ||
+                count($commercialSale['issuance']) !== $quantity
+            ) {
+                throw new \DomainException(
+                    'El plan de emision comercial es inconsistente.',
+                    409
+                );
+            }
+        }
+
         $newInventories = [];
 
         foreach ($validatedItems as $item) {
@@ -422,11 +509,23 @@ class MultiTicketIssuanceService
 
             // Comprobar y calcular cada inventario
             // sin realizar escrituras todavia.
-            $newInventories[$typeId] =
-                $this->settlement->calculate(
-                    $inventory,
-                    $item['quantity']
+            $commercialInventory =
+                ($inventory['source'] ?? null) === 'seat_map';
+
+            if ($commercialInventory !== $commercialOrder) {
+                throw new \DomainException(
+                    'El inventario no corresponde al flujo de compra.',
+                    409
                 );
+            }
+
+            if ($commercialSale === null) {
+                $newInventories[$typeId] =
+                    $this->settlement->calculate(
+                        $inventory,
+                        $item['quantity']
+                    );
+            }
         }
 
         // Generar los identificadores de los cinco
@@ -475,6 +574,30 @@ class MultiTicketIssuanceService
                 ];
 
                 $position++;
+            }
+        }
+
+        if ($commercialSale !== null) {
+            $ticketDocuments = [];
+
+            foreach (
+                $commercialSale['issuance']
+                as $position => $plannedTicket
+            ) {
+                $ticketId = $ticketIds[$position];
+
+                $ticketDocuments[] = [
+                    'document' =>
+                        $ticketReferences[$ticketId],
+                    'ticketTypeId' =>
+                        $plannedTicket['ticketTypeId'],
+                    'position' => $position + 1,
+                    'accessKind' =>
+                        $plannedTicket['accessKind'],
+                    'seat' => $plannedTicket['seat'],
+                    'mapRevision' =>
+                        $commercialSale['mapRevision'],
+                ];
             }
         }
 
@@ -549,6 +672,14 @@ class MultiTicketIssuanceService
                         'value' => $timestamp,
                     ],
                 ]
+            );
+        }
+
+        if ($commercialSale !== null) {
+            app(SeatMapSaleService::class)->apply(
+                $transaction,
+                $commercialSale,
+                $now
             );
         }
 
@@ -652,6 +783,20 @@ class MultiTicketIssuanceService
                     'issuedAt' => $timestamp,
                     'usedAt' => null,
                     'updatedAt' => $timestamp,
+                    ...(
+                        $commercialSale !== null
+                            ? [
+                                'schemaVersion' => 1,
+                                'source' => 'seat_map',
+                                'accessKind' =>
+                                    $ticketData['accessKind'],
+                                'mapRevision' =>
+                                    $ticketData['mapRevision'],
+                                'seat' =>
+                                    $ticketData['seat'],
+                            ]
+                            : []
+                    ),
                 ]
             );
         }

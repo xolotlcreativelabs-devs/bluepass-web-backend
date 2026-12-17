@@ -43,6 +43,20 @@ class InventoryReportService
 
         $summary = $this->emptyTotals();
 
+        // BLUEPASS_PARTITIONED_INVENTORY_REPORT
+
+        $summary['commercial'] = [
+            'ticketTypes' => 0,
+            'generalCapacity' => 0,
+            'generalSold' => 0,
+            'generalReserved' => 0,
+            'generalAvailable' => 0,
+            'numberedCapacity' => 0,
+            'numberedSold' => 0,
+            'numberedReserved' => 0,
+            'numberedAvailable' => 0,
+        ];
+
         $summary['totalEvents'] = 0;
         $summary['totalTicketTypes'] = 0;
         $summary['inconsistentTicketTypes'] = 0;
@@ -221,6 +235,30 @@ class InventoryReportService
                     );
                 }
 
+                if (($inventory['source'] ?? null) === 'seat_map') {
+
+                    $summary['commercial']['ticketTypes']++;
+
+                    foreach (
+                        [
+                            'generalCapacity',
+                            'generalSold',
+                            'generalReserved',
+                            'generalAvailable',
+                            'numberedCapacity',
+                            'numberedSold',
+                            'numberedReserved',
+                            'numberedAvailable',
+                        ] as $field
+                    ) {
+                        $summary['commercial'][$field] =
+                            $this->safeAdd(
+                                $summary['commercial'][$field],
+                                $inventory[$field]
+                            );
+                    }
+                }
+
                 $records[] = $inventory;
             }
         }
@@ -393,7 +431,13 @@ class InventoryReportService
         $eventStatus = $event['status'] ?? null;
         $ticketStatus = $ticket['status'] ?? null;
 
+        $access = app(
+            CommercialInventoryPresenter::class
+        )->format($ticket);
+
         return [
+            ...$access,
+
             'eventId' => $eventId,
             'eventName' => is_string($eventName)
                 ? $eventName

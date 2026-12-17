@@ -84,7 +84,7 @@ class EventStatusController extends Controller
                 ->document($id);
 
             // Leer y modificar el evento dentro de la transacción.
-            $result = $firestore->runTransaction(
+            $result = \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $firestore,
                     $document,
@@ -174,6 +174,16 @@ class EventStatusController extends Controller
                     }
 
                     // Validar información e inventario al publicar.
+                    // BLUEPASS_COMMERCIAL_PUBLICATION_INTEGRATED
+
+                    $commercialPrepared = null;
+
+                    $commercialNow = new \DateTimeImmutable();
+
+                    $commercialCoordinator = app(
+                        \App\Services\EventCommercialPublicationCoordinator::class
+                    );
+
                     if ($newStatus === 'published') {
                         $publication = app(
                             \App\Services\EventPublicationValidator::class
@@ -184,23 +194,115 @@ class EventStatusController extends Controller
                         );
 
                         if (!$publication['valid']) {
-                            return [
-                                'code' => 422,
-                                'message' =>
-                                    'El evento no cumple los requisitos de publicación.',
-                                'errors' => $publication['errors'],
-                            ];
+                            if (
+                                isset(
+                                    $publication['errors']['accessInventory']
+                                )
+                            ) {
+                                // BLUEPASS_PUBLICATION_ENVIRONMENT_GUARD
+
+                                if (
+                                    !\App\Services\CommercialSeatMapEnvironment::publicationEnabled(
+                                        $firestore
+                                    )
+                                ) {
+                                    return [
+                                        'code' => 409,
+                                        'message' =>
+                                            'La publicacion comercial no esta habilitada en este entorno.',
+                                    ];
+                                }
+
+                                try {
+                                    $commercialPrepared =
+                                        $commercialCoordinator->prepare(
+                                            $transaction,
+                                            $document,
+                                            $event,
+                                            $newStatus,
+                                            $commercialNow
+                                        );
+
+                                } catch (\DomainException $exception) {
+                                    return [
+                                        'code' => 409,
+                                        'message' =>
+                                            'El inventario comercial no cumple los requisitos de publicacion.',
+                                    ];
+                                }
+
+                                if ($commercialPrepared === null) {
+                                    return [
+                                        'code' => 409,
+                                        'message' =>
+                                            'La publicacion comercial no esta habilitada.',
+                                    ];
+                                }
+
+                            } else {
+                                return [
+                                    'code' => 422,
+                                    'message' =>
+                                        'El evento no cumple los requisitos de publicacion.',
+                                    'errors' => $publication['errors'],
+                                ];
+                            }
+                        }
+
+                    } else {
+                        // Commercial suspension must remain possible
+                        // even when new commercial publications are disabled.
+
+                        $inventorySnapshot =
+                            $transaction->snapshot(
+                                $document
+                                    ->collection('accessInventory')
+                                    ->document('current')
+                            );
+
+                        if ($inventorySnapshot->exists()) {
+                            try {
+                                $commercialPrepared =
+                                    $commercialCoordinator->prepare(
+                                        $transaction,
+                                        $document,
+                                        $event,
+                                        $newStatus,
+                                        $commercialNow
+                                    );
+
+                            } catch (\DomainException $exception) {
+                                return [
+                                    'code' => 409,
+                                    'message' =>
+                                        'No se puede suspender el inventario mientras existan reservas pendientes o ventas que requieran conciliacion.',
+                                ];
+                            }
                         }
                     }
 
-                    // Preparar los datos de auditoría.
                     $auditData = $auditLogger->prepare(
                         $newStatus,
                         'events',
                         $document->id(),
                         $uid,
                         $role,
-                        ['status']
+                        $commercialPrepared === null
+                            ? ['status']
+                            : (
+                                $newStatus === 'published'
+                                    ? [
+                                        'status',
+                                        'accessInventory',
+                                        'ticketTypes',
+                                        'seatMaps',
+                                    ]
+                                    : [
+                                        'status',
+                                        'accessInventory',
+                                        'ticketTypes',
+                                    ]
+                            )
                     );
 
                     if ($auditData === null) {
@@ -214,6 +316,14 @@ class EventStatusController extends Controller
                         ->newDocument();
 
                     // Modificar el estado del evento.
+                    if ($commercialPrepared !== null) {
+                        $commercialCoordinator->apply(
+                            $transaction,
+                            $commercialPrepared,
+                            $commercialNow
+                        );
+                    }
+
                     $transaction->update($document, [
                         [
                             'path' => 'status',

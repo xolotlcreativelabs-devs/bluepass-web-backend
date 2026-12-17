@@ -155,7 +155,7 @@ class AccountRegistrationService
 
             if ($role === 'customer') {
                 // Conservar el contrato de HU-01.
-                $firestore->runTransaction(
+                \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                     function (Transaction $transaction) use (
                         $document,
                         $profile,

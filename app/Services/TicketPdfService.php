@@ -89,7 +89,15 @@ class TicketPdfService
                 );
             }
 
+            // BLUEPASS_PDF_ACCESS_PRESENTATION
+
+            $presenter = app(CommercialAccessPresenter::class);
+
+            $presenter->validateTicketOrder($ticket, $order);
+
             $entries[] = [
+                ...$presenter->ticket($ticket),
+
                 'id' => $ticketId,
                 'position' => $ticket['position'] ?? null,
                 'typeName' => $entry['typeName'] ?? 'Entrada',

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use Google\Cloud\Core\Exception\AbortedException;
 use Google\Cloud\Firestore\FirestoreClient;
+use Google\Cloud\Firestore\Transaction;
 use InvalidArgumentException;
 
 class FirestoreTransactionService
@@ -12,9 +13,6 @@ class FirestoreTransactionService
 
     private const BASE_DELAY = 100000;
 
-    /**
-     * Ejecutar una transaccion con reintentos controlados.
-     */
     public function run(
         FirestoreClient $firestore,
         callable $callback,
@@ -26,26 +24,32 @@ class FirestoreTransactionService
             );
         }
 
+        $guard = new FirestoreAtomicTransactionGuard();
+
         for ($attempt = 1; ; $attempt++) {
             try {
                 return $firestore->runTransaction(
-                    $callback,
+                    function (Transaction $transaction) use (
+                        $guard,
+                        $callback
+                    ): mixed {
+                        $guard->protect($transaction);
+
+                        return $callback($transaction);
+                    },
                     [
                         'maxRetries' => 1,
                     ]
                 );
+
             } catch (AbortedException $exception) {
-                // No ocultar el error si se agotan los intentos.
                 if ($attempt >= $maxAttempts) {
                     throw $exception;
                 }
 
-                // Incrementar la espera entre intentos.
                 $delay = self::BASE_DELAY *
                     (2 ** ($attempt - 1));
 
-                // Evitar que dos procesos reintenten
-                // exactamente al mismo tiempo.
                 $jitter = random_int(
                     0,
                     self::BASE_DELAY

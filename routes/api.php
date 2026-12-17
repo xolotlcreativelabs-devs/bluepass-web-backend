@@ -418,3 +418,6 @@ require __DIR__ . '/refunds.php';
 
 // Consultas administrativas de resenas.
 require __DIR__ . '/admin_reviews.php';
+
+// Gestion de croquis de eventos.
+require __DIR__ . '/seat_maps.php';

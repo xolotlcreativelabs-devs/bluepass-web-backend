@@ -263,6 +263,55 @@ class EventTicketManagementTest extends TestCase
         );
     }
 
+    public function test_manual_ticket_creation_rejects_commercial_inventory(): void
+    {
+        $this->assertCommercialTicketLock('inventory');
+    }
+
+    public function test_manual_ticket_creation_rejects_numbered_setup(): void
+    {
+        $this->assertCommercialTicketLock('numbered');
+    }
+
+    public function test_manual_ticket_creation_rejects_zones_setup(): void
+    {
+        $this->assertCommercialTicketLock('zones');
+    }
+
+    public function test_manual_ticket_creation_rejects_mixed_setup(): void
+    {
+        $this->assertCommercialTicketLock('mixed');
+    }
+
+    public function test_manual_ticket_creation_rejects_generated_configuration(): void
+    {
+        $this->assertCommercialTicketLock('configuration');
+    }
+
+    private function assertCommercialTicketLock(
+        string $lock
+    ): void {
+        $firestore = $this->mockFirestoreTransaction(
+            'firebase-uid-prueba',
+            false,
+            false,
+            'America/Mexico_City',
+            $lock
+        );
+
+        $response = $this->callController(
+            $this->validData(),
+            'seller',
+            'evento-prueba',
+            $firestore
+        );
+
+        $this->assertSame(
+            409,
+            $response->getStatusCode()
+        );
+    }
+
     private function assertFieldError(
         array $data,
         string $field
@@ -335,7 +384,8 @@ class EventTicketManagementTest extends TestCase
         string $sellerId,
         bool $expectCreate,
         bool $eventEarlier = false,
-        string $timezoneName = 'America/Mexico_City'
+        string $timezoneName = 'America/Mexico_City',
+        ?string $commercialLock = null
     ): FirestoreClient {
         $firestore = Mockery::mock(FirestoreClient::class);
         $events = Mockery::mock(CollectionReference::class);
@@ -390,6 +440,98 @@ class EventTicketManagementTest extends TestCase
                 'timezone' => $timezoneName,
                 'date' => new Timestamp($eventTime),
             ]);
+
+        if ($expectCreate || $commercialLock !== null) {
+            foreach ([
+                'accessInventory' => 'current',
+                'setup' => 'draft',
+                'accessConfigurations' => 'draft',
+            ] as $collectionName => $documentId) {
+                $commercialCollection = Mockery::mock(
+                    CollectionReference::class
+                );
+
+                $commercialDocument = Mockery::mock(
+                    DocumentReference::class
+                );
+
+                $commercialSnapshot = Mockery::mock(
+                    DocumentSnapshot::class
+                );
+
+                $eventDocument->shouldReceive('collection')
+                    ->once()
+                    ->with($collectionName)
+                    ->andReturn($commercialCollection);
+
+                $commercialCollection->shouldReceive('document')
+                    ->once()
+                    ->with($documentId)
+                    ->andReturn($commercialDocument);
+
+                $transaction->shouldReceive('snapshot')
+                    ->once()
+                    ->with($commercialDocument)
+                    ->andReturn($commercialSnapshot);
+
+                if ($collectionName === 'setup') {
+                    $hasSetup = in_array(
+                        $commercialLock,
+                        ['zones', 'numbered', 'mixed'],
+                        true
+                    );
+
+                    $commercialSnapshot->shouldReceive('exists')
+                        ->once()
+                        ->andReturn($hasSetup);
+
+                    if ($hasSetup) {
+                        $commercialSnapshot->shouldReceive('data')
+                            ->once()
+                            ->andReturn([
+                                'mode' => $commercialLock,
+                            ]);
+                    }
+                }
+
+                if ($collectionName === 'accessInventory') {
+                    $commercialSnapshot->shouldReceive('exists')
+                        ->once()
+                        ->andReturn(
+                            $commercialLock === 'inventory'
+                        );
+                }
+
+                if (
+                    $collectionName === 'accessConfigurations' &&
+                    !in_array(
+                        $commercialLock,
+                        [
+                            'inventory',
+                            'zones',
+                            'numbered',
+                            'mixed',
+                        ],
+                        true
+                    )
+                ) {
+                    $hasConfiguration =
+                        $commercialLock === 'configuration';
+
+                    $commercialSnapshot->shouldReceive('exists')
+                        ->once()
+                        ->andReturn($hasConfiguration);
+
+                    if ($hasConfiguration) {
+                        $commercialSnapshot->shouldReceive('data')
+                            ->once()
+                            ->andReturn([
+                                'inventoryGenerated' => true,
+                            ]);
+                    }
+                }
+            }
+        }
 
         if ($expectCreate) {
             $transaction->shouldReceive('create')

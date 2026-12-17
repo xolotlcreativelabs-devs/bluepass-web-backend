@@ -586,6 +586,16 @@ class PanelSalesQueryService
             throw new OutOfBoundsException();
         }
 
+        // BLUEPASS_PANEL_ACCESS_PRESENTATION
+
+        try {
+            app(
+                CommercialAccessPresenter::class
+            )->validateTicketOrder($ticket, $order);
+        } catch (DomainException $exception) {
+            throw new OutOfBoundsException();
+        }
+
         $issuedAt = $this->readDate(
             $ticket['issuedAt'] ?? null
         );
@@ -657,6 +667,10 @@ class PanelSalesQueryService
         array $payment
     ): array {
         return [
+            ...app(
+                CommercialAccessPresenter::class
+            )->ticket($ticket),
+
             'id' => $ticketId,
             'orderId' => $ticket['orderId'],
             'eventId' => $ticket['eventId'],

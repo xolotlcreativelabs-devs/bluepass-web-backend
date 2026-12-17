@@ -129,6 +129,42 @@ class TicketPrintController extends Controller
                 );
             }
 
+            // BLUEPASS_COMMERCIAL_PRINT_VALIDATION
+
+            try {
+                $presenter = app(
+                    \App\Services\CommercialAccessPresenter::class
+                );
+
+                $presenter->validateTicketOrder(
+                    $ticket,
+                    $order
+                );
+
+                $access = $presenter->ticket($ticket);
+
+                if ($access !== []) {
+                    $issuedIds = $order['issuedTicketIds'] ?? null;
+                    $position = $ticket['position'];
+
+                    if (
+                        !is_array($issuedIds) ||
+                        !array_is_list($issuedIds) ||
+                        ($issuedIds[$position - 1] ?? null) !== $ticketId
+                    ) {
+                        throw new \DomainException(
+                            'Ticket assignment mismatch.'
+                        );
+                    }
+                }
+
+            } catch (\DomainException $exception) {
+                return $this->error(
+                    'La asignacion del boleto es inconsistente.',
+                    409
+                );
+            }
+
             // Consultar la informacion del evento.
             $eventDocument = $firestore
                 ->collection('events')
@@ -207,6 +243,7 @@ class TicketPrintController extends Controller
                     ),
                     'buyerName' => $order['buyer']['name'] ?? 'Comprador',
                     'qrImage' => $qrImage,
+                    'commercialAccess' => $access,
                 ]
             );
 

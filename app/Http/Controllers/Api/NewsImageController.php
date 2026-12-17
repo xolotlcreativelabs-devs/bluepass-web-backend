@@ -122,7 +122,7 @@ class NewsImageController extends Controller
                 }
             }
 
-            $previousPath = $firestore->runTransaction(
+            $previousPath = \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $document,
                     $id,

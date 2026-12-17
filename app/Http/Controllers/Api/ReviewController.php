@@ -76,7 +76,7 @@ class ReviewController extends Controller
                     $id
                 );
 
-            $result = $firestore->runTransaction(
+            $result = \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $firestore,
                     $eventDocument,
@@ -247,7 +247,7 @@ class ReviewController extends Controller
                 ->collection('reviews')
                 ->document($uid);
 
-            $result = $firestore->runTransaction(
+            $result = \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $eventDocument,
                     $reviewDocument,
@@ -500,7 +500,7 @@ class ReviewController extends Controller
                     $eventId
                 );
 
-            $result = $firestore->runTransaction(
+            $result = \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $firestore,
                     $eventDocument,

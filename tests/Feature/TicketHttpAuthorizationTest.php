@@ -451,6 +451,33 @@ class TicketHttpAuthorizationTest extends TestCase
     /**
      * No permitir obtener QR de boletos utilizados.
      */
+    public function test_cancelled_ticket_cannot_get_qr(): void
+    {
+        $this->firestore
+            ->collection('tickets')
+            ->document($this->usedTicketId)
+            ->update([
+                [
+                    'path' => 'status',
+                    'value' => 'cancelled',
+                ],
+                [
+                    'path' => 'usedAt',
+                    'value' => null,
+                ],
+            ]);
+
+        $this->authenticate($this->ownUserId);
+
+        $this->withToken('token-prueba')
+            ->getJson(
+                '/api/tickets/' . $this->usedTicketId . '/qr'
+            )
+            ->assertStatus(409)
+            ->assertJsonMissingPath('qrValue');
+    }
+
+
     public function test_used_ticket_cannot_get_qr(): void
     {
         $this->authenticate($this->ownUserId);

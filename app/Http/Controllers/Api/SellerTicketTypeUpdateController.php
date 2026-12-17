@@ -235,6 +235,18 @@ class SellerTicketTypeUpdateController extends Controller
                         );
                     }
 
+                    // SEAT_MAP_MANAGED_TICKET_LOCK
+
+                    if (
+                        ($ticket['source'] ?? null)
+                            === 'seat_map'
+                    ) {
+                        return $this->failure(
+                            409,
+                            'Este boleto se administra desde el croquis del evento.'
+                        );
+                    }
+
                     $capacity = $ticket['capacity'] ?? null;
                     $sold = $ticket['sold'] ?? null;
                     $reserved = $ticket['reserved'] ?? null;

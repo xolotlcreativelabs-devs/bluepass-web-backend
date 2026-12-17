@@ -17,6 +17,49 @@ class EventPublicationValidator
     ): array {
         $errors = [];
 
+        // BLUEPASS_PUBLICATION_INVENTORY_PROTECTION
+
+        $inventory = $transaction->snapshot(
+            $document
+                ->collection('accessInventory')
+                ->document('current')
+        );
+
+        $setup = $transaction->snapshot(
+            $document
+                ->collection('setup')
+                ->document('draft')
+        );
+
+        $configuration = $transaction->snapshot(
+            $document
+                ->collection('accessConfigurations')
+                ->document('draft')
+        );
+
+        $mode = $setup->exists()
+            ? ($setup->data()['mode'] ?? null)
+            : null;
+
+        if (
+            $inventory->exists() ||
+            in_array(
+                $mode,
+                ['zones', 'numbered', 'mixed'],
+                true
+            ) ||
+            (!$setup->exists() && $configuration->exists())
+        ) {
+            return [
+                'valid' => false,
+                'errors' => [
+                    'accessInventory' => [
+                        'El evento necesita completar la habilitacion comercial.',
+                    ],
+                ],
+            ];
+        }
+
         $fields = [
             'name' => [3, 150],
             'description' => [10, 5000],

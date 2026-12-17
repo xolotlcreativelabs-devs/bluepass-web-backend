@@ -205,7 +205,7 @@ class TicketReservationController extends Controller
                 ->collection('reservations')
                 ->newDocument();
 
-            $result = $firestore->runTransaction(
+            $result = \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $userDocument,
                     $eventDocument,
@@ -285,6 +285,16 @@ class TicketReservationController extends Controller
                         return [
                             'code' => 409,
                             'message' => 'El tipo de boleto no esta disponible.',
+                        ];
+                    }
+
+                    // BLUEPASS_NUMBERED_SINGLE_RESERVATION_LOCK
+
+                    if (($ticket['source'] ?? null) === 'seat_map') {
+                        return [
+                            'code' => 409,
+                            'message' =>
+                                'Este boleto requiere el flujo de seleccion del croquis.',
                         ];
                     }
 
