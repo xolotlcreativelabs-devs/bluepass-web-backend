@@ -168,7 +168,10 @@ class EventStaffRevocationController extends Controller
                     }
 
                     // Evitar modificaciones y auditorías duplicadas.
-                    if ($assignment['status'] === 'inactive') {
+                    if (
+                        $assignment['status'] === 'inactive' &&
+                        ($assignment['revokedByRole'] ?? null) !== 'seller'
+                    ) {
                         return [
                             'code' => 200,
                             'message' => 'El acceso ya está revocado.',
@@ -211,6 +214,10 @@ class EventStaffRevocationController extends Controller
                             [
                                 'path' => 'revokedBy',
                                 'value' => $actorId,
+                            ],
+                            [
+                                'path' => 'revokedByRole',
+                                'value' => 'admin',
                             ],
                             [
                                 'path' => 'revokedAt',

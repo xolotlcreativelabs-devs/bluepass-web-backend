@@ -123,6 +123,18 @@ class EventStaffController extends Controller
                                 ? ($staff['status'] ?? null)
                                 : null,
                         ],
+                        ...($role === 'seller' ? [
+                            'canReactivate' =>
+                                $data['status'] === 'inactive' &&
+                                $validStaff &&
+                                ($staff['status'] ?? null) === 'active' &&
+                                ($data['revokedBy'] ?? null) === $uid &&
+                                ($data['revokedByRole'] ?? null) === 'seller' &&
+                                ($data['revokedAt'] ?? null) instanceof Timestamp &&
+                                ($data['sellerRevokedAt'] ?? null) instanceof Timestamp &&
+                                $data['revokedAt']->get()->format('U.u') ===
+                                    $data['sellerRevokedAt']->get()->format('U.u'),
+                        ] : []),
                         'isAccessAllowed' =>
                             $validStaff &&
                             ($staff['status'] ?? null)
