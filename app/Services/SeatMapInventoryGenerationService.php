@@ -328,6 +328,23 @@ final class SeatMapInventoryGenerationService
                     $eventData
                 );
 
+                $capacityLimit = $setupData['capacityLimit'] ?? null;
+
+                if (
+                    $capacityLimit !== null &&
+                    (
+                        !is_int($capacityLimit) ||
+                        $capacityLimit < 1 ||
+                        $capacityLimit > 1000000 ||
+                        $validated['capacity']['total'] !== $capacityLimit
+                    )
+                ) {
+                    return $this->failure(
+                        422,
+                        'El inventario no coincide con la capacidad configurada.'
+                    );
+                }
+
                 // No sustituir tipos manuales ni inventarios
                 // que puedan tener pedidos asociados.
 

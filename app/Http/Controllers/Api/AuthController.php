@@ -177,6 +177,7 @@ class AuthController extends Controller
 
             $profile = $snapshot->data();
 
+
             if (!is_array($profile)) {
                 return $this->respond([
                     'message' => 'No fue posible obtener el perfil.',

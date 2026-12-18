@@ -686,6 +686,16 @@ class ReviewController extends Controller
                         ]
                     );
 
+                    \App\Services\SellerNotificationService::reviewPublished(
+                        $firestore,
+                        $transaction,
+                        $eventId,
+                        $event,
+                        $uid,
+                        $rating,
+                        $now
+                    );
+
                     return [
                         'code' => 201,
                         'message' =>

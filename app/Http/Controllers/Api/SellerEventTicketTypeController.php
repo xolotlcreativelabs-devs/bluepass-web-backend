@@ -243,7 +243,59 @@ class SellerEventTicketTypeController extends Controller
     ): array {
         $status = $ticket['status'] ?? null;
 
+        $availability = [];
+
+        $capacity = $this->safeInteger($ticket['capacity'] ?? null);
+        $sold = $this->safeInteger($ticket['sold'] ?? null);
+        $reserved = $this->safeInteger($ticket['reserved'] ?? null);
+
+        if (($ticket['source'] ?? null) === 'seat_map') {
+            try {
+                $counters = app(
+                    \App\Services\SeatMapCapacityService::class
+                )->counters($ticket);
+
+                $availability = [
+                    'sold' => $counters['sold'],
+                    'reserved' => $counters['reserved'],
+                    'available' =>
+                        $counters['capacity']
+                        - $counters['sold']
+                        - $counters['reserved'],
+
+                    'generalAvailable' =>
+                        $counters['generalCapacity']
+                        - $counters['generalSold']
+                        - $counters['generalReserved'],
+
+                    'numberedAvailable' =>
+                        $counters['numberedCapacity']
+                        - $counters['numberedSold']
+                        - $counters['numberedReserved'],
+                ];
+
+            } catch (\DomainException $exception) {
+                // No mostrar disponibilidad cuando los datos
+                // del inventario no sean consistentes.
+                $availability = [];
+            }
+
+        } elseif (
+            $capacity !== null &&
+            $sold !== null &&
+            $reserved !== null &&
+            $sold <= $capacity &&
+            $reserved <= $capacity - $sold
+        ) {
+            $availability = [
+                'sold' => $sold,
+                'reserved' => $reserved,
+                'available' => $capacity - $sold - $reserved,
+            ];
+        }
+
         return [
+            ...$availability,
             'id' => $ticketTypeId,
 
             'eventId' => $eventId,

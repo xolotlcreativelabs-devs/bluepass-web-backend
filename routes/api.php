@@ -421,3 +421,20 @@ require __DIR__ . '/admin_reviews.php';
 
 // Gestion de croquis de eventos.
 require __DIR__ . '/seat_maps.php';
+
+
+// Notificaciones privadas de vendedores.
+Route::middleware([
+    'throttle:bluepass-api',
+    'firebase.auth:seller',
+])->group(function () {
+    Route::get(
+        '/seller/notifications',
+        [\App\Http\Controllers\Api\SellerNotificationController::class, 'index']
+    );
+
+    Route::patch(
+        '/seller/notifications/{notificationId}/read',
+        [\App\Http\Controllers\Api\SellerNotificationController::class, 'markRead']
+    );
+});

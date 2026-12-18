@@ -103,6 +103,9 @@ class EventTicketManagementController extends Controller
 
         $data = $validator->validated();
 
+        $data['price'] = (int) $data['price'];
+        $data['capacity'] = (int) $data['capacity'];
+
         $data['name'] = trim($data['name']);
 
         if ($data['name'] === '') {
@@ -221,6 +224,19 @@ class EventTicketManagementController extends Controller
                         ];
                     }
 
+                    if (
+                        !in_array(
+                            $event['status'] ?? null,
+                            ['draft', 'published', 'unpublished'],
+                            true
+                        )
+                    ) {
+                        return [
+                            'code' => 409,
+                            'message' => 'El estado del evento no permite agregar boletos.',
+                        ];
+                    }
+
                     $timezoneName = $event['timezone'] ?? null;
                     $eventStart = $this->eventDate($event['date'] ?? null);
 
@@ -301,6 +317,40 @@ class EventTicketManagementController extends Controller
                             'message' =>
                                 'Los boletos de este evento se administran desde el croquis.',
                         ];
+                    }
+
+                    $capacityProtected = false;
+
+                    if ($mode === 'general') {
+                        try {
+                            $capacityProtected = app(
+                                \App\Services\GeneralAdmissionCapacityService::class
+                            )->validateChange(
+                                $transaction,
+                                $eventDocument,
+                                $event,
+                                $ticket['capacity'],
+                                setupSnapshot: $setup
+                            );
+
+                        } catch (\DomainException $exception) {
+                            return [
+                                'code' => 422,
+                                'message' => $exception->getMessage(),
+                            ];
+                        }
+                    }
+
+                    if ($capacityProtected) {
+                        $transaction->update(
+                            $eventDocument,
+                            [
+                                [
+                                    'path' => 'updatedAt',
+                                    'value' => $ticket['updatedAt'],
+                                ],
+                            ]
+                        );
                     }
 
                     $transaction->create($ticketDocument, $ticket);

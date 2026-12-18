@@ -172,6 +172,52 @@ class ReviewControllerTest extends TestCase
             ->snapshot();
     }
 
+    private function reviewNotification()
+    {
+        return $this->firestore
+            ->collection('seller_notifications')
+            ->document($this->sellerId)
+            ->collection('items')
+            ->document(hash(
+                'sha256',
+                'review_published:' . $this->eventId . ':' . $this->buyerId
+            ));
+    }
+
+    public function test_published_review_creates_seller_notification(): void
+    {
+        $response = $this->publish();
+
+        $this->assertSame(201, $response->getStatusCode());
+
+        $document = $this->reviewNotification()->snapshot();
+
+        $this->assertTrue($document->exists());
+
+        $data = $document->data();
+
+        $this->assertSame($this->sellerId, $data['userId']);
+        $this->assertSame('review_published', $data['type']);
+        $this->assertSame('unread', $data['status']);
+        $this->assertStringContainsString('5/5', $data['message']);
+
+        $duplicate = $this->publish();
+
+        $this->assertSame(409, $duplicate->getStatusCode());
+
+        $edited = $this->edit();
+
+        $this->assertSame(200, $edited->getStatusCode());
+
+        $items = $this->firestore
+            ->collection('seller_notifications')
+            ->document($this->sellerId)
+            ->collection('items')
+            ->documents();
+
+        $this->assertCount(1, iterator_to_array($items));
+    }
+
     public function test_paid_buyer_can_publish_review(): void
     {
         $response = $this->publish();
@@ -380,6 +426,10 @@ class ReviewControllerTest extends TestCase
     protected function tearDown(): void
     {
         try {
+            if (isset($this->firestore, $this->sellerId, $this->eventId, $this->buyerId)) {
+                $this->reviewNotification()->delete();
+            }
+
             if (isset($this->firestore)) {
                 $this->firestore
                     ->collection('events')

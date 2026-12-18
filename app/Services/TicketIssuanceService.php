@@ -615,6 +615,18 @@ class TicketIssuanceService
             );
         }
 
+        // Registrar el aviso privado al propietario del evento.
+        SellerNotificationService::saleConfirmed(
+            $this->firestore,
+            $transaction,
+            $orderId,
+            $eventId,
+            $event,
+            $order,
+            count($ticketIds),
+            $timestamp
+        );
+
         // Registrar la notificacion.
         $this->notificationService->createConfirmedPurchase(
             $transaction,

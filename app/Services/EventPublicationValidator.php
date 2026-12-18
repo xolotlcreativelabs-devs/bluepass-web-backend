@@ -99,6 +99,51 @@ class EventPublicationValidator
             ];
         }
 
+        try {
+            $capacityService = app(
+                GeneralAdmissionCapacityService::class
+            );
+
+            $capacityLimit = $capacityService->limit(
+                $transaction,
+                $document,
+                $event,
+                $setup
+            );
+
+            if ($capacityLimit !== null) {
+                $assigned = $capacityService->assigned(
+                    $transaction,
+                    $document
+                );
+
+                if (
+                    !in_array(
+                        $setup->data()['layout'] ?? null,
+                        ['none', 'map'],
+                        true
+                    )
+                ) {
+                    $errors['capacityLimit'] = [
+                        'Primero confirma la modalidad y distribucion del evento.',
+                    ];
+                } elseif ($assigned !== $capacityLimit) {
+                    $errors['capacityLimit'] = [
+                        sprintf(
+                            'Los boletos suman %d lugares y la capacidad del evento es %d.',
+                            $assigned,
+                            $capacityLimit
+                        ),
+                    ];
+                }
+            }
+
+        } catch (\DomainException $exception) {
+            $errors['capacityLimit'] = [
+                $exception->getMessage(),
+            ];
+        }
+
         // Consultar los tipos activos dentro de la transacción.
         $query = $document
             ->collection('ticketTypes')

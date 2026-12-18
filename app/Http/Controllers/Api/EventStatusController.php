@@ -341,6 +341,15 @@ class EventStatusController extends Controller
                         $auditData
                     );
 
+                    \App\Services\SellerNotificationService::eventStatusChanged(
+                        $firestore,
+                        $transaction,
+                        $auditDocument->id(),
+                        $document->id(),
+                        $event,
+                        $newStatus
+                    );
+
                     return [
                         'code' => 200,
                         'message' => $newStatus === 'published'

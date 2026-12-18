@@ -228,6 +228,68 @@ final class EventAccessSetupService
                     ]);
                 }
 
+                $capacityLimit = $validated['capacityLimit']
+                    ?? $previous['capacityLimit']
+                    ?? null;
+
+                if ($layout === 'map' && $capacityLimit !== null) {
+                    $document = json_decode(
+                        $map->data()['documentJson'] ?? '',
+                        true
+                    );
+
+                    if (!is_array($document)) {
+                        return $this->failure(
+                            409,
+                            'No fue posible recuperar la distribucion.'
+                        );
+                    }
+
+                    $allocation = (new SeatMapAccessAllocationService())
+                        ->calculate($document);
+
+                    if ($allocation['total'] !== $capacityLimit) {
+                        return $this->failure(
+                            422,
+                            sprintf(
+                                'La distribucion contiene %d lugares y debe completar %d.',
+                                $allocation['total'],
+                                $capacityLimit
+                            )
+                        );
+                    }
+
+                    $general = $allocation['general'];
+                    $numbered = $allocation['numbered'];
+
+                    $validMode = match ($mode) {
+                        'general', 'zones' =>
+                            $general > 0 && $numbered === 0,
+                        'numbered' =>
+                            $numbered > 0 && $general === 0,
+                        'mixed' =>
+                            $general > 0 && $numbered > 0,
+                        default => false,
+                    };
+
+                    if (!$validMode) {
+                        return $this->failure(
+                            422,
+                            'La distribucion no corresponde a la modalidad seleccionada.'
+                        );
+                    }
+
+                    if (
+                        $mode !== 'general' &&
+                        count($allocation['unassigned']) > 0
+                    ) {
+                        return $this->failure(
+                            422,
+                            'Existen zonas pendientes de clasificar.'
+                        );
+                    }
+                }
+
                 $commercialData = $commercial->exists()
                     ? $commercial->data()
                     : null;
@@ -267,6 +329,8 @@ final class EventAccessSetupService
 
                     'mapRevision' =>
                         $validated['mapRevision'],
+
+                    'capacityLimit' => $capacityLimit,
 
                     'createdAt' =>
                         $previous['createdAt'] ?? $now,
@@ -336,6 +400,7 @@ final class EventAccessSetupService
             'mode',
             'layout',
             'mapRevision',
+            'capacityLimit',
         ];
 
         if (array_diff(
@@ -372,6 +437,14 @@ final class EventAccessSetupService
                     'in:map,none',
                 ],
 
+                'capacityLimit' => [
+                    'sometimes',
+                    'required',
+                    'integer',
+                    'min:1',
+                    'max:1000000',
+                ],
+
                 'mapRevision' => [
                     'present',
                     'nullable',
@@ -388,6 +461,11 @@ final class EventAccessSetupService
             'mode' => $validated['mode'],
 
             'layout' => $validated['layout'],
+
+            'capacityLimit' =>
+                isset($validated['capacityLimit'])
+                    ? (int) $validated['capacityLimit']
+                    : null,
 
             'mapRevision' =>
                 $validated['mapRevision'] !== null
@@ -412,6 +490,14 @@ final class EventAccessSetupService
                 $data['mode'] ?? null,
                 ['general', 'zones', 'numbered', 'mixed'],
                 true
+            ) &&
+            (
+                !isset($data['capacityLimit']) ||
+                (
+                    is_int($data['capacityLimit']) &&
+                    $data['capacityLimit'] >= 1 &&
+                    $data['capacityLimit'] <= 1000000
+                )
             ) &&
             array_key_exists('layout', $data) &&
             array_key_exists('mapRevision', $data) &&
@@ -486,6 +572,8 @@ final class EventAccessSetupService
                     'layout' => $data['layout'],
 
                     'mapRevision' => $data['mapRevision'],
+
+                    'capacityLimit' => $data['capacityLimit'] ?? null,
 
                     'createdAt' => $this->formatDate(
                         $data['createdAt'] ?? null

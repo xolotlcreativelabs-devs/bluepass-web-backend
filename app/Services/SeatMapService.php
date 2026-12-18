@@ -203,6 +203,45 @@ class SeatMapService
                     ];
                 }
 
+                $setup = $transaction->snapshot(
+                    $eventRef
+                        ->collection('setup')
+                        ->document('draft')
+                );
+
+                if ($setup->exists()) {
+                    $setupData = $setup->data();
+                    $capacityLimit = $setupData['capacityLimit'] ?? null;
+
+                    if ($capacityLimit !== null) {
+                        if (
+                            ($setupData['sellerId'] ?? null) !== $uid ||
+                            ($setupData['eventId'] ?? null) !== $eventId ||
+                            !is_int($capacityLimit) ||
+                            $capacityLimit < 1 ||
+                            $capacityLimit > 1000000
+                        ) {
+                            return [
+                                'code' => 409,
+                                'message' => 'Capacidad del evento inconsistente.',
+                            ];
+                        }
+
+                        $allocation = (new SeatMapAccessAllocationService())
+                            ->calculate($input['document']);
+
+                        if ($allocation['total'] > $capacityLimit) {
+                            return [
+                                'code' => 422,
+                                'message' => sprintf(
+                                    'La distribucion excede la capacidad por %d lugares.',
+                                    $allocation['total'] - $capacityLimit
+                                ),
+                            ];
+                        }
+                    }
+                }
+
                 // Verificar que los tipos asociados pertenezcan
                 // al mismo evento antes de realizar escrituras.
                 $ticketTypeIds = [];

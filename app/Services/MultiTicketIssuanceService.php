@@ -847,6 +847,18 @@ class MultiTicketIssuanceService
             ]);
         }
 
+        // Registrar el aviso privado al propietario del evento.
+        SellerNotificationService::saleConfirmed(
+            $this->firestore,
+            $transaction,
+            $orderId,
+            $eventId,
+            $event,
+            $order,
+            count($ticketIds),
+            $timestamp
+        );
+
         // Notificar solo cuando existe una cuenta asociada.
         if (!$unassignedBuyer) {
             $this->notificationService
