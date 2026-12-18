@@ -73,7 +73,8 @@ class OrderReceiptController extends Controller
             $receipt = app(OrderReceiptService::class)
                 ->build(
                     $orderId,
-                    $order
+                    $order,
+                    $request->attributes->get('firebase_verified_email')
                 );
 
             return $this->respond([

@@ -437,6 +437,142 @@ class OrderReceiptHttpAuthorizationTest extends TestCase
         );
     }
 
+    public function test_receipt_recovers_empty_buyer_email(): void
+    {
+        $this->ownOrderDocument->update([
+            [
+                'path' => 'buyer.email',
+                'value' => '',
+            ],
+        ]);
+
+        $this->authenticate($this->ownUserId);
+
+        $this->withToken('token-prueba')
+            ->getJson($this->receiptUrl($this->ownOrderId))
+            ->assertStatus(200)
+            ->assertJsonPath(
+                'receipt.buyer.email',
+                'cliente@ejemplo.com'
+            );
+
+        $this->assertSame(
+            '',
+            $this->ownOrderDocument->snapshot()->data()['buyer']['email']
+        );
+    }
+
+    public function test_receipt_preserves_original_buyer_email(): void
+    {
+        $this->authenticate($this->ownUserId);
+
+        $this->withToken('token-prueba')
+            ->getJson($this->receiptUrl($this->ownOrderId))
+            ->assertStatus(200)
+            ->assertJsonPath(
+                'receipt.buyer.email',
+                'comprador@example.com'
+            );
+    }
+
+    public function test_cannot_recover_email_from_another_order(): void
+    {
+        $this->otherOrderDocument->update([
+            [
+                'path' => 'buyer.email',
+                'value' => '',
+            ],
+        ]);
+
+        $this->authenticate($this->ownUserId);
+
+        $this->withToken('token-prueba')
+            ->getJson($this->receiptUrl($this->otherOrderId))
+            ->assertStatus(404)
+            ->assertJsonMissingPath('receipt');
+    }
+
+    public function test_receipt_does_not_replace_presential_email(): void
+    {
+        $this->ownOrderDocument->update([
+            [
+                'path' => 'channel',
+                'value' => 'presential',
+            ],
+            [
+                'path' => 'buyer.email',
+                'value' => '',
+            ],
+        ]);
+
+        $this->authenticate($this->ownUserId);
+
+        $this->withToken('token-prueba')
+            ->getJson($this->receiptUrl($this->ownOrderId))
+            ->assertStatus(200)
+            ->assertJsonPath('receipt.buyer.email', '');
+    }
+
+    public function test_receipt_recovers_whitespace_buyer_email(): void
+    {
+        $this->ownOrderDocument->update([
+            [
+                'path' => 'buyer.email',
+                'value' => '   ',
+            ],
+        ]);
+
+        $this->authenticate($this->ownUserId);
+
+        $this->withToken('token-prueba')
+            ->getJson($this->receiptUrl($this->ownOrderId))
+            ->assertStatus(200)
+            ->assertJsonPath(
+                'receipt.buyer.email',
+                'cliente@ejemplo.com'
+            );
+    }
+
+    public function test_receipt_recovers_absent_buyer_email(): void
+    {
+        $order = $this->ownOrderDocument->snapshot()->data();
+
+        unset($order['buyer']['email']);
+
+        $this->ownOrderDocument->set($order);
+
+        $this->authenticate($this->ownUserId);
+
+        $this->withToken('token-prueba')
+            ->getJson($this->receiptUrl($this->ownOrderId))
+            ->assertStatus(200)
+            ->assertJsonPath(
+                'receipt.buyer.email',
+                'cliente@ejemplo.com'
+            );
+    }
+
+    public function test_receipt_does_not_recover_email_for_mismatched_buyer(): void
+    {
+        $this->ownOrderDocument->update([
+            [
+                'path' => 'buyer.id',
+                'value' => $this->otherUserId,
+            ],
+            [
+                'path' => 'buyer.email',
+                'value' => '',
+            ],
+        ]);
+
+        $this->authenticate($this->ownUserId);
+
+        $this->withToken('token-prueba')
+            ->getJson($this->receiptUrl($this->ownOrderId))
+            ->assertStatus(200)
+            ->assertJsonPath('receipt.buyer.email', '');
+    }
+
     /**
      * Eliminar los documentos temporales.
      */

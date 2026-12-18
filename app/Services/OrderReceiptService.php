@@ -12,7 +12,8 @@ class OrderReceiptService
 {
     public function build(
         string $orderId,
-        array $order
+        array $order,
+        mixed $verifiedEmail = null
     ): array {
         if (($order['status'] ?? null) !== 'paid') {
             throw new DomainException(
@@ -45,6 +46,29 @@ class OrderReceiptService
             $buyer = [];
         }
 
+        // Preserve historical buyer information.
+        $buyerEmail = is_string($buyer['email'] ?? null)
+            ? $buyer['email']
+            : '';
+
+        // Recover missing email only for the authenticated
+        // owner of an online order.
+        if (
+            trim($buyerEmail) === '' &&
+            ($order['channel'] ?? null) === 'online' &&
+            is_string($order['userId'] ?? null) &&
+            $order['userId'] !== '' &&
+            ($buyer['id'] ?? null) === $order['userId'] &&
+            is_string($verifiedEmail) &&
+            strlen(trim($verifiedEmail)) <= 254 &&
+            filter_var(
+                trim($verifiedEmail),
+                FILTER_VALIDATE_EMAIL
+            ) !== false
+        ) {
+            $buyerEmail = trim($verifiedEmail);
+        }
+
         // BLUEPASS_COMMERCIAL_RECEIPT
 
         return [
@@ -63,9 +87,7 @@ class OrderReceiptService
                     ? $buyer['name']
                     : '',
 
-                'email' => is_string($buyer['email'] ?? null)
-                    ? $buyer['email']
-                    : '',
+                'email' => $buyerEmail,
             ],
 
             'items' => $this->formatItems($order),
