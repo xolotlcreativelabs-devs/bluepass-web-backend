@@ -358,17 +358,33 @@ final class SeatMapPresentialOrderService
                     }
 
                     // Shared online and presential inventory.
-                    $prepared = $this->preparation->prepare(
-                        $tx,
-                        $eventRef,
-                        $eventId,
-                        $event,
-                        $manifest,
-                        $selection,
-                        $revision,
-                        $eventStart,
-                        $now
-                    );
+                    try {
+                        $prepared = $this->preparation->prepare(
+                            $tx,
+                            $eventRef,
+                            $eventId,
+                            $event,
+                            $manifest,
+                            $selection,
+                            $revision,
+                            $eventStart,
+                            $now
+                        );
+
+                    } catch (DomainException $exception) {
+                        if ($exception->getCode() !== 409) {
+                            throw $exception;
+                        }
+
+                        // La seleccion se rechazo antes de aplicar
+                        // cambios al inventario o crear el pedido.
+
+                        return [
+                            'code' => 409,
+                            'errorCode' => 'SELECTION_REJECTED',
+                            'message' => $exception->getMessage(),
+                        ];
+                    }
 
                     $pricedItems = $prepared['pricedItems'];
 

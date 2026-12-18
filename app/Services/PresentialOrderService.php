@@ -479,6 +479,7 @@ class PresentialOrderService
                         return [
                             'code' => 409,
                             'message' => 'Boletos insuficientes.',
+                            'errorCode' => 'SELECTION_REJECTED',
                             'ticketTypeId' => $typeId,
                             'available' => $capacity - $sold - $reserved,
                         ];

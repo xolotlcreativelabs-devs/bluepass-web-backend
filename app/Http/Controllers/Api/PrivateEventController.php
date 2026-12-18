@@ -52,6 +52,7 @@ class PrivateEventController extends Controller
             'category',
             'limit',
             'cursor',
+            'includeRatings',
         ];
 
         if (
@@ -73,6 +74,7 @@ class PrivateEventController extends Controller
         }
 
         $validator = Validator::make($parameters, [
+            'includeRatings' => ['sometimes', 'required', 'in:1'],
             'status' => [
                 'sometimes',
                 'required',
@@ -118,6 +120,8 @@ class PrivateEventController extends Controller
         $filters = $validator->validated();
 
         $limit = (int) ($filters['limit'] ?? 20);
+        $includeRatings = isset($filters['includeRatings']);
+        $remainingReviews = 5000;
         $status = $filters['status'] ?? null;
 
         $search = isset($filters['search'])
@@ -232,10 +236,29 @@ class PrivateEventController extends Controller
                     continue;
                 }
 
-                $events[] = $this->formatEvent(
+                $item = $this->formatEvent(
                     $lastId,
                     $event
                 );
+
+                if ($includeRatings) {
+                    $ratings = $this->reviewSummary(
+                        $firestore,
+                        $lastId,
+                        $uid,
+                        $remainingReviews
+                    );
+
+                    if ($ratings === null) {
+                        return $this->respond([
+                            'message' => 'Reduce el numero de eventos consultados.',
+                        ], 503);
+                    }
+
+                    $item = array_merge($item, $ratings);
+                }
+
+                $events[] = $item;
             }
 
             // Volver a comprobar permisos antes de responder.
@@ -474,6 +497,64 @@ class PrivateEventController extends Controller
             'id' => $sellerId,
             'name' => $this->safeString($seller['name'] ?? null),
             'status' => $this->safeString($seller['status'] ?? null),
+        ];
+    }
+
+    private function reviewSummary(
+        FirestoreClient $firestore,
+        string $eventId,
+        string $sellerId,
+        int &$remaining
+    ): ?array {
+        $documents = $firestore
+            ->collection('events')
+            ->document($eventId)
+            ->collection('reviews')
+            ->where('status', '=', 'published')
+            ->limit($remaining + 1)
+            ->documents();
+
+        $count = 0;
+        $sum = 0;
+
+        foreach ($documents as $document) {
+            if (!$document->exists()) {
+                continue;
+            }
+
+            if ($remaining <= 0) {
+                return null;
+            }
+
+            $remaining--;
+
+            $review = $document->data();
+
+            if (
+                !is_array($review) ||
+                !$this->validId($document->id()) ||
+                ($review['eventId'] ?? null) !== $eventId ||
+                ($review['sellerId'] ?? null) !== $sellerId ||
+                ($review['userId'] ?? null) !== $document->id() ||
+                ($review['status'] ?? null) !== 'published' ||
+                !is_int($review['rating'] ?? null) ||
+                $review['rating'] < 1 ||
+                $review['rating'] > 5 ||
+                !is_string($review['comment'] ?? null) ||
+                trim($review['comment']) === ''
+            ) {
+                continue;
+            }
+
+            $count++;
+            $sum += $review['rating'];
+        }
+
+        return [
+            'averageRating' => $count > 0
+                ? round($sum / $count, 2)
+                : null,
+            'reviewsCount' => $count,
         ];
     }
 

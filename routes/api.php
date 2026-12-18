@@ -421,3 +421,42 @@ require __DIR__ . '/admin_reviews.php';
 
 // Gestion de croquis de eventos.
 require __DIR__ . '/seat_maps.php';
+
+
+// Notificaciones privadas de vendedores.
+Route::middleware([
+    'throttle:bluepass-api',
+    'firebase.auth:seller',
+])->group(function () {
+    Route::get(
+        '/seller/notifications',
+        [\App\Http\Controllers\Api\SellerNotificationController::class, 'index']
+    );
+
+    Route::patch(
+        '/seller/notifications/{notificationId}/read',
+        [\App\Http\Controllers\Api\SellerNotificationController::class, 'markRead']
+    );
+});
+
+
+// Gestion de asignaciones por el propietario del evento.
+Route::middleware([
+    'throttle:bluepass-api',
+    'firebase.auth:seller',
+])->group(function () {
+    Route::post(
+        '/seller/events/{id}/staff',
+        [\App\Http\Controllers\Api\SellerEventStaffController::class, 'store']
+    );
+
+    Route::patch(
+        '/seller/events/{id}/staff/{staffId}/revoke',
+        [\App\Http\Controllers\Api\SellerEventStaffController::class, 'revoke']
+    );
+
+    Route::patch(
+        '/seller/events/{id}/staff/{staffId}/reactivate',
+        [\App\Http\Controllers\Api\SellerEventStaffController::class, 'reactivate']
+    );
+});

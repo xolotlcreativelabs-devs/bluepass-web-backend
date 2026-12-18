@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\SellerStaffAssignmentQueryService;
 use Google\Cloud\Firestore\FirestoreClient;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -23,7 +24,7 @@ class SellerStaffController extends Controller
 
         if (!$this->validId($uid)) {
             return $this->respond([
-                'message' => 'Debes iniciar sesión.',
+                'message' => 'Debes iniciar sesi├│n.',
             ], 401);
         }
 
@@ -51,7 +52,7 @@ class SellerStaffController extends Controller
             )
         ) {
             return $this->respond([
-                'message' => 'Parámetros no permitidos.',
+                'message' => 'Par├ímetros no permitidos.',
             ], 422);
         }
 
@@ -80,6 +81,7 @@ class SellerStaffController extends Controller
 
             $team = [];
             $profiles = [];
+            $ownedEvents = [];
             $scannedEvents = 0;
             $scannedAssignments = 0;
             $activeAssignments = 0;
@@ -106,102 +108,139 @@ class SellerStaffController extends Controller
                     continue;
                 }
 
-                $remaining = self::MAX_ASSIGNMENTS
-                    - $scannedAssignments;
-
-                $assignments = $eventDocument
-                    ->reference()
-                    ->collection('staffAssignments')
-                    ->limit($remaining + 1)
-                    ->documents();
-
-                foreach ($assignments as $document) {
-                    if (!$document->exists()) {
-                        continue;
-                    }
-
-                    $scannedAssignments++;
-
-                    if (
-                        $scannedAssignments
-                            > self::MAX_ASSIGNMENTS
-                    ) {
-                        return $this->limitExceeded();
-                    }
-
-                    $assignment = $document->data();
-                    $staffId = $document->id();
-
-                    if (
-                        !$this->validAssignment(
-                            $assignment,
-                            $eventId,
-                            $uid,
-                            $staffId
-                        )
-                    ) {
-                        continue;
-                    }
-
-                    // Evitar consultar repetidamente
-                    // el perfil de una misma persona.
-                    if (!array_key_exists($staffId, $profiles)) {
-                        $snapshot = $users
-                            ->document($staffId)
-                            ->snapshot();
-
-                        $profiles[$staffId] = $snapshot->exists()
-                            ? $snapshot->data()
-                            : null;
-                    }
-
-                    $staff = $profiles[$staffId];
-
-                    if (
-                        !$this->validProfile(
-                            $staff,
-                            $staffId,
-                            'staff'
-                        )
-                    ) {
-                        continue;
-                    }
-
-                    if (!isset($team[$staffId])) {
-                        $team[$staffId] = [
-                            'id' => $staffId,
-                            'name' => is_string(
-                                $staff['name'] ?? null
-                            )
-                                ? $staff['name']
-                                : null,
-                            'status' => 'active',
-                            'events' => [],
-                        ];
-                    }
-
-                    $team[$staffId]['events'][] = [
-                        'eventId' => $eventId,
-                        'name' => is_string(
-                            $event['name'] ?? null
-                        )
-                            ? $event['name']
-                            : null,
-                        'eventStatus' => is_string(
-                            $event['status'] ?? null
-                        )
-                            ? $event['status']
-                            : null,
-                        'assignmentStatus' => 'active',
-                        'isAccessAllowed' => true,
-                    ];
-
-                    $activeAssignments++;
-                }
+                $ownedEvents[$eventId] = $event;
             }
 
-            // Comprobar nuevamente la autorización
-            // del vendedor antes de responder.
+            $assignmentStarted = microtime(true);
+
+            $assignments = app(
+                SellerStaffAssignmentQueryService::class
+            )->read(
+                $firestore,
+                array_map(
+                    'strval',
+                    array_keys($ownedEvents)
+                ),
+                self::MAX_ASSIGNMENTS
+            );
+
+            foreach ($assignments as $document) {
+                if (!$document->exists()) {
+                    continue;
+                }
+
+                $scannedAssignments++;
+
+                if (
+                    $scannedAssignments >
+                    self::MAX_ASSIGNMENTS
+                ) {
+                    return $this->limitExceeded();
+                }
+
+                $parts = explode(
+                    '/',
+                    $document->reference()->path()
+                );
+
+                if (
+                    count($parts) !== 4 ||
+                    $parts[0] !== 'events' ||
+                    $parts[2] !== 'staffAssignments'
+                ) {
+                    continue;
+                }
+
+                $eventId = $parts[1];
+                $staffId = $document->id();
+
+                if (
+                    !isset($ownedEvents[$eventId]) ||
+                    $parts[3] !== $staffId
+                ) {
+                    continue;
+                }
+
+                $event = $ownedEvents[$eventId];
+                $assignment = $document->data();
+
+                if (
+                    !$this->validAssignment(
+                        $assignment,
+                        $eventId,
+                        $uid,
+                        $staffId
+                    )
+                ) {
+                    continue;
+                }
+
+                if (!array_key_exists($staffId, $profiles)) {
+                    $snapshot = $users
+                        ->document($staffId)
+                        ->snapshot();
+
+                    $profiles[$staffId] = $snapshot->exists()
+                        ? $snapshot->data()
+                        : null;
+                }
+
+                $staff = $profiles[$staffId];
+
+                if (
+                    !$this->validProfile(
+                        $staff,
+                        $staffId,
+                        'staff'
+                    )
+                ) {
+                    continue;
+                }
+
+                if (!isset($team[$staffId])) {
+                    $team[$staffId] = [
+                        'id' => $staffId,
+                        'name' => is_string(
+                            $staff['name'] ?? null
+                        )
+                            ? $staff['name']
+                            : null,
+                        'status' => 'active',
+                        'events' => [],
+                    ];
+                }
+
+                $team[$staffId]['events'][] = [
+                    'eventId' => $eventId,
+                    'name' => is_string(
+                        $event['name'] ?? null
+                    )
+                        ? $event['name']
+                        : null,
+                    'eventStatus' => is_string(
+                        $event['status'] ?? null
+                    )
+                        ? $event['status']
+                        : null,
+                    'assignmentStatus' => 'active',
+                    'isAccessAllowed' => true,
+                ];
+
+                $activeAssignments++;
+            }
+
+            if (app()->environment('local')) {
+                Log::info('BLUEPASS_STAFF_OPTIMIZED_TIMING', [
+                    'events' => count($ownedEvents),
+                    'scannedAssignments' => $scannedAssignments,
+                    'activeAssignments' => $activeAssignments,
+                    'processingMs' => round(
+                        (microtime(true) - $assignmentStarted) * 1000,
+                        2
+                    ),
+                ]);
+            }
+
             $current = $sellerRef->snapshot();
 
             if (
@@ -297,7 +336,7 @@ class SellerStaffController extends Controller
     private function forbidden(): JsonResponse
     {
         return $this->respond([
-            'message' => 'El vendedor no está autorizado.',
+            'message' => 'El vendedor no est├í autorizado.',
         ], 403);
     }
 
@@ -305,7 +344,7 @@ class SellerStaffController extends Controller
     {
         return $this->respond([
             'message' =>
-                'No fue posible completar la consulta dentro del límite permitido.',
+                'No fue posible completar la consulta dentro del l├¡mite permitido.',
         ], 503);
     }
 

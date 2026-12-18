@@ -15,6 +15,7 @@ class PurchaseNotificationIssuanceTest extends TestCase
     private FirestoreClient $firestore;
 
     private string $buyerId;
+    private string $sellerId;
     private string $eventId;
     private string $orderId;
     private string $reservationId;
@@ -48,6 +49,7 @@ class PurchaseNotificationIssuanceTest extends TestCase
         $suffix = bin2hex(random_bytes(8));
 
         $this->buyerId = 'buyer-notify-issue-' . $suffix;
+        $this->sellerId = 'seller-notify-issue-' . $suffix;
         $this->eventId = 'event-notify-issue-' . $suffix;
         $this->orderId = 'order-notify-issue-' . $suffix;
         $this->reservationId = 'res-notify-issue-' . $suffix;
@@ -66,6 +68,8 @@ class PurchaseNotificationIssuanceTest extends TestCase
             ->document($this->eventId);
 
         $event->set([
+            'sellerId' => $this->sellerId,
+            'name' => 'Evento de prueba',
             'status' => 'published',
             'createdAt' => $timestamp,
         ]);
@@ -105,6 +109,7 @@ class PurchaseNotificationIssuanceTest extends TestCase
                 'eventId' => $this->eventId,
                 'ticketTypeId' => 'general',
                 'reservationId' => $this->reservationId,
+                'sellerId' => $this->sellerId,
                 'quantity' => 2,
                 'status' => 'pending',
                 'createdAt' => $timestamp,
@@ -119,6 +124,65 @@ class PurchaseNotificationIssuanceTest extends TestCase
         return $this->firestore
             ->collection('notifications')
             ->document($this->notificationId);
+    }
+
+    private function sellerNotification()
+    {
+        return $this->firestore
+            ->collection('seller_notifications')
+            ->document($this->sellerId)
+            ->collection('items')
+            ->document(hash(
+                'sha256',
+                'sale_confirmed:' . $this->orderId
+            ));
+    }
+
+    public function test_seller_receives_one_notification_per_sale(): void
+    {
+        $service = app(TicketIssuanceService::class);
+
+        $first = $service->issueForVerifiedPayment(
+            $this->orderId,
+            $this->paymentReference
+        );
+
+        $this->assertSame('paid', $first['status']);
+
+        $document = $this->sellerNotification()->snapshot();
+
+        $this->assertTrue($document->exists());
+
+        $data = $document->data();
+
+        $this->assertSame($this->sellerId, $data['userId']);
+        $this->assertSame('sale_confirmed', $data['type']);
+        $this->assertSame('unread', $data['status']);
+        $this->assertSame($this->orderId, $data['references']['orderId']);
+        $this->assertSame($this->eventId, $data['references']['eventId']);
+        $this->assertStringContainsString('2 boletos', $data['message']);
+
+        $second = $service->issueForVerifiedPayment(
+            $this->orderId,
+            $this->paymentReference
+        );
+
+        $this->assertTrue($second['alreadyIssued']);
+
+        $after = $this->sellerNotification()->snapshot()->data();
+
+        $this->assertSame(
+            $data['createdAt']->get()->format('U.u'),
+            $after['createdAt']->get()->format('U.u')
+        );
+
+        $items = $this->firestore
+            ->collection('seller_notifications')
+            ->document($this->sellerId)
+            ->collection('items')
+            ->documents();
+
+        $this->assertCount(1, iterator_to_array($items));
     }
 
     public function test_verified_payment_creates_one_notification(): void
@@ -316,6 +380,7 @@ class PurchaseNotificationIssuanceTest extends TestCase
                 }
 
                 $this->notification()->delete();
+                $this->sellerNotification()->delete();
 
                 $this->firestore
                     ->collection('paymentReferences')

@@ -19,6 +19,7 @@ use Tests\TestCase;
 class EventStatusControllerTest extends TestCase
 {
     use \Tests\Support\MocksCommercialPublication;
+    use \Tests\Support\MocksSellerNotifications;
     /**
      * Publicar un evento que está en borrador.
      */
@@ -287,7 +288,7 @@ class EventStatusControllerTest extends TestCase
         // El ID se utiliza en auditoría y en la respuesta.
         if ($newStatus !== null) {
             $document->shouldReceive('id')
-                ->twice()
+                ->times(3)
                 ->andReturn('evento-prueba');
         }
 
@@ -392,6 +393,14 @@ class EventStatusControllerTest extends TestCase
                 CollectionReference::class
             );
 
+            $this->mockSellerNotification(
+                $firestore,
+                $transaction,
+                $auditDocument,
+                'firebase-uid-prueba',
+                $newStatus
+            );
+
             $auditCollection->shouldReceive('newDocument')
                 ->once()
                 ->andReturn($auditDocument);
@@ -468,6 +477,9 @@ class EventStatusControllerTest extends TestCase
 
             $firestore->shouldNotReceive('collection')
                 ->with('audit_logs');
+
+            $firestore->shouldNotReceive('collection')
+                ->with('seller_notifications');
         }
 
         $firestore->shouldReceive('runTransaction')

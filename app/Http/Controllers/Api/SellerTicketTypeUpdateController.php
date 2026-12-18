@@ -21,6 +21,9 @@ class SellerTicketTypeUpdateController extends Controller
         'currency',
         'capacity',
         'status',
+        'price',
+        'saleStartAt',
+        'saleEndAt',
     ];
 
     private const EDITABLE_EVENT_STATUSES = [
@@ -98,6 +101,25 @@ class SellerTicketTypeUpdateController extends Controller
         }
 
         $validator = Validator::make($input, [
+            'price' => [
+                'sometimes',
+                'required',
+                'integer',
+                'min:0',
+                'max:10000000',
+            ],
+            'saleStartAt' => [
+                'sometimes',
+                'required',
+                'string',
+                'max:35',
+            ],
+            'saleEndAt' => [
+                'sometimes',
+                'required',
+                'string',
+                'max:35',
+            ],
             'currency' => [
                 'sometimes',
                 'required',
@@ -127,6 +149,20 @@ class SellerTicketTypeUpdateController extends Controller
         }
 
         $changes = $validator->validated();
+
+        if (array_key_exists('price', $changes)) {
+            $changes['price'] = (int) $changes['price'];
+        }
+
+        $hasStart = array_key_exists('saleStartAt', $changes);
+        $hasEnd = array_key_exists('saleEndAt', $changes);
+
+        if ($hasStart !== $hasEnd) {
+            return $this->respond([
+                'message' =>
+                    'Debes enviar el inicio y fin de venta juntos.',
+            ], 422);
+        }
 
         if (array_key_exists('capacity', $changes)) {
             $changes['capacity'] = (int) $changes['capacity'];
@@ -274,6 +310,58 @@ class SellerTicketTypeUpdateController extends Controller
                         );
                     }
 
+                    $changingPrice =
+                        array_key_exists('price', $changes);
+
+                    $changingPeriod =
+                        array_key_exists('saleStartAt', $changes);
+
+                    if ($changingPrice || $changingPeriod) {
+                        if (
+                            ($event['status'] ?? null) !== 'draft' ||
+                            $sold > 0 ||
+                            $reserved > 0
+                        ) {
+                            return $this->failure(
+                                409,
+                                'Solo puedes modificar precios y periodos en borradores sin ventas ni reservas.'
+                            );
+                        }
+
+                        if ($changingPeriod) {
+                            try {
+                                $period = app(
+                                    \App\Services\SeatMapSalePeriodValidator::class
+                                )->validate(
+                                    $changes['saleStartAt'],
+                                    $changes['saleEndAt'],
+                                    $event
+                                );
+
+                            } catch (
+                                \Illuminate\Validation\ValidationException $exception
+                            ) {
+                                return $this->failure(
+                                    422,
+                                    $exception->errors()['salePeriod'][0]
+                                        ?? 'El periodo de venta no es valido.'
+                                );
+                            }
+
+                            $changes['saleStartAt'] = new Timestamp(
+                                new DateTimeImmutable(
+                                    $period['saleStartAt']
+                                )
+                            );
+
+                            $changes['saleEndAt'] = new Timestamp(
+                                new DateTimeImmutable(
+                                    $period['saleEndAt']
+                                )
+                            );
+                        }
+                    }
+
                     $newCapacity = $changes['capacity']
                         ?? $capacity;
 
@@ -361,15 +449,46 @@ class SellerTicketTypeUpdateController extends Controller
                         }
                     }
 
+                    $capacityProtected = false;
+
+                    if ($newCapacity !== $capacity) {
+                        try {
+                            $capacityProtected = app(
+                                \App\Services\GeneralAdmissionCapacityService::class
+                            )->validateChange(
+                                $transaction,
+                                $eventDocument,
+                                $event,
+                                $newCapacity,
+                                $ticketTypeId,
+                                $capacity
+                            );
+
+                        } catch (\DomainException $exception) {
+                            return $this->failure(
+                                422,
+                                $exception->getMessage()
+                            );
+                        }
+                    }
+
                     $updates = [];
                     $changedFields = [];
                     $previousValues = [];
                     $newValues = [];
 
                     foreach ($changes as $field => $value) {
+                        $previousValue = $ticket[$field] ?? null;
+
+                        $sameDate =
+                            $previousValue instanceof Timestamp &&
+                            $value instanceof Timestamp &&
+                            $previousValue->get()->format('U.u') ===
+                                $value->get()->format('U.u');
+
                         if (
                             array_key_exists($field, $ticket) &&
-                            $ticket[$field] === $value
+                            ($ticket[$field] === $value || $sameDate)
                         ) {
                             continue;
                         }
@@ -411,6 +530,18 @@ class SellerTicketTypeUpdateController extends Controller
                         'path' => 'updatedAt',
                         'value' => $timestamp,
                     ];
+
+                    if ($capacityProtected) {
+                        $transaction->update(
+                            $eventDocument,
+                            [
+                                [
+                                    'path' => 'updatedAt',
+                                    'value' => $timestamp,
+                                ],
+                            ]
+                        );
+                    }
 
                     // Guardar configuración y auditoría
                     // en una misma transacción.
@@ -498,6 +629,14 @@ class SellerTicketTypeUpdateController extends Controller
             'description' => $ticket['description'] ?? null,
             'category' => $ticket['category'] ?? null,
             'price' => $ticket['price'] ?? null,
+
+            'saleStartAt' => $this->formatSaleDate(
+                $ticket['saleStartAt'] ?? null
+            ),
+
+            'saleEndAt' => $this->formatSaleDate(
+                $ticket['saleEndAt'] ?? null
+            ),
             'currency' => $ticket['currency'] ?? null,
             'capacity' => $ticket['capacity'],
             'sold' => $ticket['sold'],
@@ -508,6 +647,17 @@ class SellerTicketTypeUpdateController extends Controller
                 - $ticket['reserved'],
             'status' => $ticket['status'],
         ];
+    }
+
+    private function formatSaleDate(mixed $value): ?string
+    {
+        if ($value instanceof Timestamp) {
+            $value = $value->get();
+        }
+
+        return $value instanceof \DateTimeInterface
+            ? $value->format(DATE_ATOM)
+            : null;
     }
 
     private function validId(mixed $value): bool

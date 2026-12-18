@@ -267,6 +267,22 @@ final class SeatMapPublicationService
             );
         }
 
+        $capacityLimit = $setup['capacityLimit'] ?? null;
+
+        if (
+            $capacityLimit !== null &&
+            (
+                !is_int($capacityLimit) ||
+                $capacityLimit < 1 ||
+                $capacityLimit > 1000000 ||
+                $validated['capacity']['total'] !== $capacityLimit
+            )
+        ) {
+            $this->reject(
+                'Event capacity does not match commercial inventory.'
+            );
+        }
+
         if (
             ($manifest['capacity'] ?? null) !=
                 $validated['capacity'] ||

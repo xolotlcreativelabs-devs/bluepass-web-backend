@@ -19,6 +19,7 @@ use Tests\TestCase;
 class EventStatusPermissionsTest extends TestCase
 {
     use \Tests\Support\MocksCommercialPublication;
+    use \Tests\Support\MocksSellerNotifications;
     /**
      * Un vendedor no puede publicar eventos ajenos.
      */
@@ -249,6 +250,9 @@ class EventStatusPermissionsTest extends TestCase
             $firestore->shouldNotReceive('collection')
                 ->with('audit_logs');
 
+            $firestore->shouldNotReceive('collection')
+                ->with('seller_notifications');
+
             $firestore->shouldNotReceive('runTransaction');
 
             $this->app->instance(
@@ -301,7 +305,7 @@ class EventStatusPermissionsTest extends TestCase
         if ($canUpdate) {
             // El ID se utiliza en la auditoría y en la respuesta.
             $eventDocument->shouldReceive('id')
-                ->twice()
+                ->times(3)
                 ->andReturn('evento-prueba');
         }
 
@@ -405,6 +409,14 @@ class EventStatusPermissionsTest extends TestCase
                 CollectionReference::class
             );
 
+            $this->mockSellerNotification(
+                $firestore,
+                $transaction,
+                $auditDocument,
+                'otro-vendedor',
+                $requestedStatus
+            );
+
             $auditCollection->shouldReceive('newDocument')
                 ->once()
                 ->andReturn($auditDocument);
@@ -488,6 +500,9 @@ class EventStatusPermissionsTest extends TestCase
 
             $firestore->shouldNotReceive('collection')
                 ->with('audit_logs');
+
+            $firestore->shouldNotReceive('collection')
+                ->with('seller_notifications');
         }
 
         $firestore->shouldReceive('runTransaction')
