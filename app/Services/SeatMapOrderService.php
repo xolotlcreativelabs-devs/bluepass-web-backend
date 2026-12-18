@@ -26,7 +26,8 @@ final class SeatMapOrderService
         string $uid,
         string $eventId,
         string $idempotencyKey,
-        array $input
+        array $input,
+        ?string $verifiedEmail = null
     ): array {
         $reservationId = $input['reservationId'] ?? null;
 
@@ -86,7 +87,8 @@ final class SeatMapOrderService
                     $reservationId,
                     $orderId,
                     $idempotencyKey,
-                    $input
+                    $input,
+                    $verifiedEmail
                 ): array {
                     $userSnapshot = $tx->snapshot($userRef);
 
@@ -330,9 +332,10 @@ final class SeatMapOrderService
                             'name' => is_string(
                                 $user['name'] ?? null
                             ) ? $user['name'] : '',
-                            'email' => is_string(
-                                $user['email'] ?? null
-                            ) ? $user['email'] : '',
+                            'email' => is_string($verifiedEmail)
+                                && filter_var(trim($verifiedEmail), FILTER_VALIDATE_EMAIL) !== false
+                                    ? trim($verifiedEmail)
+                                    : '',
                         ],
                         'expiresAt' => new Timestamp(
                             $validated['expiresAt']

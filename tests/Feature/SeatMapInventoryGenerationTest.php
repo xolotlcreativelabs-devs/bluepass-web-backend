@@ -6595,7 +6595,8 @@ class SeatMapInventoryGenerationTest extends TestCase
     }
 
     private function authenticateCommercialHttp(
-        string $uid
+        string $uid,
+        ?string $verifiedEmail = null
     ): array {
         $profile = $this->firestore
             ->collection('users')
@@ -6618,7 +6619,8 @@ class SeatMapInventoryGenerationTest extends TestCase
         $firebaseUser =
             \Kreait\Firebase\Auth\UserRecord::fromResponseData([
                 'localId' => $uid,
-                'email' => $profile['email']
+                'email' => $verifiedEmail
+                    ?? $profile['email']
                     ?? 'commercial-test@example.com',
                 'emailVerified' => true,
                 'disabled' => false,
@@ -6651,7 +6653,8 @@ class SeatMapInventoryGenerationTest extends TestCase
     private function withCommercialHttpFixture(
         callable $callback,
         string $mode = 'mixed',
-        bool $openSales = true
+        bool $openSales = true,
+        ?string $verifiedEmail = null
     ): void {
         $this->enableCustomerSeatApi();
 
@@ -6687,7 +6690,8 @@ class SeatMapInventoryGenerationTest extends TestCase
                 $customer,
                 $other,
                 $this->authenticateCommercialHttp(
-                    $customer
+                    $customer,
+                    $verifiedEmail
                 )
             );
 
@@ -7677,4 +7681,62 @@ class SeatMapInventoryGenerationTest extends TestCase
             parent::tearDown();
         }
     }
+
+    public function test_commercial_checkout_http_stores_verified_buyer_email(): void
+    {
+        $this->withCommercialHttpFixture(
+            function (
+                string $customer,
+                string $other,
+                array $headers
+            ): void {
+                $profile = $this->firestore
+                    ->collection('users')
+                    ->document($customer)
+                    ->snapshot()
+                    ->data();
+
+                $this->assertNotSame(
+                    'identidad-croquis@example.com',
+                    $profile['email'] ?? null
+                );
+
+                $items = $this->commercialHttpSelection();
+
+                $reservation = $this->commercialHttpReserve(
+                    $headers,
+                    $items
+                )->assertCreated();
+
+                $order = $this->commercialHttpOrder(
+                    $headers,
+                    $reservation->json('reservation.id'),
+                    $items
+                )->assertCreated();
+
+                $orderId = $order->json('order.id');
+
+                $snapshot = $this->firestore
+                    ->collection('orders')
+                    ->document($orderId)
+                    ->snapshot();
+
+                $this->assertTrue($snapshot->exists());
+
+                $buyer = $snapshot->data()['buyer'];
+
+                $this->assertSame(
+                    $customer,
+                    $buyer['id']
+                );
+
+                $this->assertSame(
+                    'identidad-croquis@example.com',
+                    $buyer['email']
+                );
+            },
+            verifiedEmail: 'identidad-croquis@example.com'
+        );
+    }
+
 }

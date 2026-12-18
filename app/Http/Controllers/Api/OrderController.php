@@ -42,6 +42,7 @@ class OrderController extends Controller
         $uid = $request->attributes->get('firebase_uid');
         $role = $request->attributes->get('firebase_role');
         $profile = $request->attributes->get('firebase_profile');
+        $verifiedEmail = $request->attributes->get('firebase_verified_email');
 
         if (!is_string($uid) || $uid === '') {
             return response()->json([
@@ -171,6 +172,7 @@ class OrderController extends Controller
                             $isMultiple,
                             $uid,
                             $profile,
+                        $verifiedEmail,
                             $orderId,
                             $idempotencyKey
                         ): array {
@@ -546,9 +548,10 @@ class OrderController extends Controller
                                 ? ($profile['name'] ?? '')
                                 : '';
 
-                            $buyerEmail = is_array($profile)
-                                ? ($profile['email'] ?? '')
-                                : '';
+                            $buyerEmail = is_string($verifiedEmail)
+                        && filter_var(trim($verifiedEmail), FILTER_VALIDATE_EMAIL) !== false
+                        ? trim($verifiedEmail)
+                        : '';
 
                             $order = [
                                 'userId' => $uid,

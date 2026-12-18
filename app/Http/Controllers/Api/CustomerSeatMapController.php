@@ -91,6 +91,10 @@ final class CustomerSeatMapController extends Controller
         FirestoreClient $firestore,
         SeatMapOrderService $service
     ): JsonResponse {
+        $email = $request->attributes->get(
+            'firebase_verified_email'
+        );
+
         return $this->write(
             $request,
             $eventId,
@@ -101,7 +105,8 @@ final class CustomerSeatMapController extends Controller
                     $uid,
                     $eventId,
                     $key,
-                    $input
+                    $input,
+                    is_string($email) ? $email : null
                 )
         );
     }
