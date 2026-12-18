@@ -163,7 +163,8 @@ class OrderControllerIntegrationTest extends TestCase
     private function createOrder(
         ?array $selection = null,
         ?string $key = null,
-        string $userId = 'comprador-hu05'
+        string $userId = 'comprador-hu05',
+        ?string $verifiedEmail = 'verificado@example.com'
     ): JsonResponse {
         $key ??= $this->idempotencyKey;
 
@@ -192,6 +193,11 @@ class OrderControllerIntegrationTest extends TestCase
         $request->attributes->set(
             'firebase_role',
             'customer'
+        );
+
+        $request->attributes->set(
+            'firebase_verified_email',
+            $verifiedEmail
         );
 
         $request->attributes->set(
@@ -421,4 +427,111 @@ class OrderControllerIntegrationTest extends TestCase
 
         $this->assertSame(422, $response->getStatusCode());
     }
+
+    public function test_stores_verified_buyer_email(): void
+    {
+        $response = $this->createOrder(
+            verifiedEmail: 'identidad-verificada@example.com'
+        );
+
+        $this->assertSame(
+            201,
+            $response->getStatusCode(),
+            $response->getContent()
+        );
+
+        $orderId = $response->getData(true)['order']['id'];
+
+        $snapshot = $this->firestore
+            ->collection('orders')
+            ->document($orderId)
+            ->snapshot();
+
+        $this->assertTrue($snapshot->exists());
+
+        $buyer = $snapshot->data()['buyer'];
+
+        $this->assertSame(
+            'identidad-verificada@example.com',
+            $buyer['email']
+        );
+
+        $this->assertNotSame(
+            'comprador@example.com',
+            $buyer['email']
+        );
+    }
+
+    public function test_does_not_store_invalid_verified_buyer_email(): void
+    {
+        $response = $this->createOrder(
+            verifiedEmail: 'correo-invalido'
+        );
+
+        $this->assertSame(
+            201,
+            $response->getStatusCode(),
+            $response->getContent()
+        );
+
+        $orderId = $response->getData(true)['order']['id'];
+
+        $snapshot = $this->firestore
+            ->collection('orders')
+            ->document($orderId)
+            ->snapshot();
+
+        $this->assertTrue($snapshot->exists());
+
+        $this->assertSame(
+            '',
+            $snapshot->data()['buyer']['email']
+        );
+    }
+
+    public function test_idempotent_order_preserves_original_buyer_email(): void
+    {
+        $first = $this->createOrder(
+            verifiedEmail: 'original@example.com'
+        );
+
+        $this->assertSame(
+            201,
+            $first->getStatusCode(),
+            $first->getContent()
+        );
+
+        $second = $this->createOrder(
+            verifiedEmail: 'actualizado@example.com'
+        );
+
+        $this->assertSame(
+            200,
+            $second->getStatusCode(),
+            $second->getContent()
+        );
+
+        $firstBody = $first->getData(true);
+        $secondBody = $second->getData(true);
+
+        $this->assertTrue($secondBody['idempotent']);
+
+        $this->assertSame(
+            $firstBody['order']['id'],
+            $secondBody['order']['id']
+        );
+
+        $snapshot = $this->firestore
+            ->collection('orders')
+            ->document($firstBody['order']['id'])
+            ->snapshot();
+
+        $this->assertTrue($snapshot->exists());
+
+        $this->assertSame(
+            'original@example.com',
+            $snapshot->data()['buyer']['email']
+        );
+    }
+
 }
