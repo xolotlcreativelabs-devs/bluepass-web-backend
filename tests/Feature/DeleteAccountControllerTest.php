@@ -21,9 +21,9 @@ class DeleteAccountControllerTest extends TestCase
         $this->assertRejectedWithoutFirestore($request, 401);
     }
 
-    public function test_rejects_non_customer_accounts(): void
+    public function test_rejects_staff_accounts(): void
     {
-        $request = $this->customerRequest('test-admin', 'admin');
+        $request = $this->customerRequest('test-staff', 'staff');
 
         $this->assertRejectedWithoutFirestore($request, 403);
     }

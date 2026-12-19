@@ -33,9 +33,11 @@ class DeleteAccountController extends Controller
             ], 401);
         }
 
-        if (($profile['role'] ?? null) !== 'customer') {
+        $role = $profile['role'] ?? null;
+
+        if (!in_array($role, ['customer', 'seller', 'admin'], true)) {
             return response()->json([
-                'message' => 'Solo los compradores pueden utilizar esta opcion.',
+                'message' => 'Tu tipo de cuenta no permite utilizar esta opcion.',
             ], 403);
         }
 
@@ -97,7 +99,9 @@ class DeleteAccountController extends Controller
             $result = \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $userDocument,
-                    $uid
+                    $uid,
+                    $role,
+                    $firestore
                 ): array {
                     $snapshot = $transaction->snapshot($userDocument);
 
@@ -113,7 +117,7 @@ class DeleteAccountController extends Controller
                     if (
                         !is_array($data) ||
                         ($data['authSubject'] ?? null) !== $uid ||
-                        ($data['role'] ?? null) !== 'customer' ||
+                        ($data['role'] ?? null) !== $role ||
                         ($data['status'] ?? null) !== 'active'
                     ) {
                         return [
@@ -121,6 +125,57 @@ class DeleteAccountController extends Controller
                             'message' => 'La cuenta no esta disponible para eliminacion.',
                         ];
                     }
+
+                    if ($role === 'admin') {
+                        $guardRef = $firestore
+                            ->collection('system_locks')
+                            ->document('admin_account_deletion');
+
+                        $transaction->snapshot($guardRef);
+
+                        $admins = $firestore->collection('users')
+                            ->where('role', '=', 'admin')
+                            ->where('status', '=', 'active')
+                            ->documents();
+
+                        $hasOtherAdmin = false;
+
+                        foreach ($admins as $admin) {
+                            if (
+                                $admin->exists() &&
+                                $admin->id() !== $uid &&
+                                ($admin->data()['authSubject'] ?? null)
+                                    === $admin->id()
+                            ) {
+                                $candidate = $transaction->snapshot(
+                                    $firestore->collection('users')
+                                        ->document($admin->id())
+                                );
+
+                                if (
+                                    $candidate->exists() &&
+                                    ($candidate->data()['role'] ?? null) === 'admin' &&
+                                    ($candidate->data()['status'] ?? null) === 'active' &&
+                                    ($candidate->data()['authSubject'] ?? null) === $admin->id()
+                                ) {
+                                    $hasOtherAdmin = true;
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (!$hasOtherAdmin) {
+                            return [
+                                'code' => 409,
+                                'message' => 'No puedes eliminar al ultimo administrador activo.',
+                            ];
+                        }
+
+                        $transaction->set($guardRef, [
+                            'updatedAt' => FieldValue::serverTimestamp(),
+                        ]);
+                    }
+
 
                     $transaction->update($userDocument, [
                         [
@@ -155,7 +210,7 @@ class DeleteAccountController extends Controller
                 if (!$this->restoreUser(
                     $firestore,
                     $userDocument,
-                    $uid
+                    $uid, $role
                 )) {
                     return response()->json([
                         'message' => 'La cuenta requiere una revision antes de continuar.',
@@ -175,7 +230,8 @@ class DeleteAccountController extends Controller
             $auditData = (new \App\Services\AuditLogger())
                 ->prepareAccountLifecycle(
                     'account_deletion',
-                    $uid
+                    $uid,
+                    $role
                 );
 
             if ($auditData === null) {
@@ -198,9 +254,19 @@ class DeleteAccountController extends Controller
                 function (Transaction $transaction) use (
                     $userDocument,
                     $auditDocument,
-                    $auditData
+                    $auditData,
+                    $firestore,
+                    $uid,
+                    $role
                 ): void {
                     $transaction->delete($userDocument);
+
+                    if ($role === 'seller') {
+                        $transaction->delete(
+                            $firestore->collection('sellerProfiles')
+                                ->document($uid)
+                        );
+                    }
 
                     $transaction->create(
                         $auditDocument,
@@ -221,7 +287,7 @@ class DeleteAccountController extends Controller
                 'users',
                 $uid,
                 $uid,
-                'customer',
+                $role,
                 $exception,
                 null
             );
@@ -243,7 +309,7 @@ class DeleteAccountController extends Controller
                 $restored = $this->restoreUser(
                     $firestore,
                     $userDocument,
-                    $uid
+                    $uid, $role
                 );
 
                 if (!$restored) {
@@ -266,7 +332,7 @@ class DeleteAccountController extends Controller
                     $auth,
                     $firestore,
                     $userDocument,
-                    $uid
+                    $uid, $role
                 );
 
                 if ($restored) {
@@ -325,6 +391,27 @@ class DeleteAccountController extends Controller
             }
         }
 
+        // Proteger registros comerciales y personal asociado al vendedor.
+        foreach ([
+            'users',
+            'events',
+            'orders',
+            'tickets',
+            'refunds',
+            'paymentReferences',
+        ] as $name) {
+            $documents = $firestore
+                ->collection($name)
+                ->where('sellerId', '=', $uid)
+                ->limit(1)
+                ->documents();
+
+            if ($this->containsDocuments($documents)) {
+                return true;
+            }
+        }
+
+
         // Comprobar reservas guardadas dentro de eventos.
         $reservations = $firestore
             ->collectionGroup('reservations')
@@ -360,7 +447,8 @@ class DeleteAccountController extends Controller
         Auth $auth,
         FirestoreClient $firestore,
         DocumentReference $userDocument,
-        string $uid
+        string $uid,
+        string $role
     ): bool {
         try {
             // Consultar nuevamente Firebase Authentication.
@@ -385,7 +473,7 @@ class DeleteAccountController extends Controller
             $restored = $this->restoreUser(
                 $firestore,
                 $userDocument,
-                $uid
+                $uid, $role
             );
 
             if ($restored) {
@@ -414,13 +502,15 @@ class DeleteAccountController extends Controller
     private function restoreUser(
         FirestoreClient $firestore,
         DocumentReference $userDocument,
-        string $uid
+        string $uid,
+        string $role
     ): bool {
         try {
             return \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
                 function (Transaction $transaction) use (
                     $userDocument,
-                    $uid
+                    $uid,
+                    $role
                 ): bool {
                     $snapshot = $transaction->snapshot($userDocument);
 
@@ -433,7 +523,7 @@ class DeleteAccountController extends Controller
                     if (
                         !is_array($data) ||
                         ($data['authSubject'] ?? null) !== $uid ||
-                        ($data['role'] ?? null) !== 'customer' ||
+                        ($data['role'] ?? null) !== $role ||
                         ($data['status'] ?? null) !== 'deletion_pending'
                     ) {
                         return false;
