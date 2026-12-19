@@ -67,10 +67,21 @@ class PurchaseNotificationController extends Controller
 
         try {
             // Obtener las notificaciones propias del comprador.
-            $documents = $firestore
+            $notificationQuery = $firestore
                 ->collection('notifications')
-                ->where('userId', '=', $uid)
-                ->documents();
+                ->where('userId', '=', $uid);
+
+            if (config('bluepass_notifications.indexed_queries', false)) {
+                $notificationQuery = $notificationQuery
+                    ->where('channel', '=', 'in_app')
+                    ->where('type', 'in', [
+                        'purchase_confirmed',
+                        ...\App\Services\CustomerRefundNotificationService::TYPES,
+                    ])
+                    ->where('status', 'in', ['read', 'unread']);
+            }
+
+            $documents = $notificationQuery->documents();
 
             $notifications = [];
             $unreadCount = 0;
