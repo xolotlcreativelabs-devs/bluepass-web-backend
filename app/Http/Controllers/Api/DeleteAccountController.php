@@ -103,6 +103,18 @@ class DeleteAccountController extends Controller
                     $role,
                     $firestore
                 ): array {
+                    // Adquirir primero el bloqueo compartido.
+                    // Mantener el mismo orden para todos los administradores.
+                    $guardRef = null;
+
+                    if ($role === 'admin') {
+                        $guardRef = $firestore
+                            ->collection('system_locks')
+                            ->document('admin_account_deletion');
+
+                        $transaction->snapshot($guardRef);
+                    }
+
                     $snapshot = $transaction->snapshot($userDocument);
 
                     if (!$snapshot->exists()) {
@@ -127,11 +139,6 @@ class DeleteAccountController extends Controller
                     }
 
                     if ($role === 'admin') {
-                        $guardRef = $firestore
-                            ->collection('system_locks')
-                            ->document('admin_account_deletion');
-
-                        $transaction->snapshot($guardRef);
 
                         $admins = $firestore->collection('users')
                             ->where('role', '=', 'admin')
