@@ -213,6 +213,7 @@ class RefundDemoIntegrationTest extends TestCase
             'events',
             'refunds',
             'audit_logs',
+            'notifications',
             'refunds_demo_orders',
             'refunds_demo_payments',
             'refunds_demo_payment_references',
@@ -221,10 +222,44 @@ class RefundDemoIntegrationTest extends TestCase
             'refunds_demo_users',
         ] as $collection) {
             $result[$collection] =
-                $this->snapshotCollection(
-                    $collection
-                );
+                $this->snapshotCollection($collection);
         }
+
+        $adminNotifications = [];
+
+        $admins = $this->firestore
+            ->collection('users')
+            ->where('role', '=', 'admin')
+            ->documents();
+
+        foreach ($admins as $admin) {
+            if (!$admin->exists()) {
+                continue;
+            }
+
+            $items = $this->firestore
+                ->collection('admin_notifications')
+                ->document($admin->id())
+                ->collection('items')
+                ->documents();
+
+            $inbox = [];
+
+            foreach ($items as $notification) {
+                if ($notification->exists()) {
+                    $inbox[$notification->id()] =
+                        $notification->data();
+                }
+            }
+
+            ksort($inbox);
+
+            $adminNotifications[$admin->id()] = $inbox;
+        }
+
+        ksort($adminNotifications);
+
+        $result['admin_notifications'] = $adminNotifications;
 
         return $result;
     }
