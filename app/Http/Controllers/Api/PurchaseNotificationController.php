@@ -73,6 +73,21 @@ class PurchaseNotificationController extends Controller
                 ->documents();
 
             $notifications = [];
+            $unreadCount = 0;
+
+            $compare = static function (
+                array $first,
+                array $second
+            ): int {
+                $timeComparison = strcmp(
+                    $second['_sortTime'],
+                    $first['_sortTime']
+                );
+
+                return $timeComparison !== 0
+                    ? $timeComparison
+                    : strcmp($second['id'], $first['id']);
+            };
 
             foreach ($documents as $document) {
                 if (!$document->exists()) {
@@ -110,6 +125,32 @@ class PurchaseNotificationController extends Controller
 
                 $createdAt = $data['createdAt'] ?? null;
 
+                if ($status === 'unread') {
+                    $unreadCount++;
+                }
+
+                $sortTime = $this->timestampKey($createdAt);
+
+                if ($cursor !== null) {
+                    $timeComparison = strcmp(
+                        $sortTime,
+                        $cursor['time']
+                    );
+
+                    if (
+                        $timeComparison > 0 ||
+                        (
+                            $timeComparison === 0 &&
+                            strcmp(
+                                $document->id(),
+                                $cursor['id']
+                            ) >= 0
+                        )
+                    ) {
+                        continue;
+                    }
+                }
+
                 $notifications[] = [
                     'id' => $document->id(),
                     'orderId' => $data['orderId'] ?? null,
@@ -133,73 +174,15 @@ class PurchaseNotificationController extends Controller
                     'readAt' => $this->formatTimestamp(
                         $data['readAt'] ?? null
                     ),
-                    '_sortTime' => $this->timestampKey(
-                        $createdAt
-                    ),
+                    '_sortTime' => $sortTime,
                 ];
-            }
 
-            // Contar todas las notificaciones propias sin leer.
-            $unreadCount = count(
-                array_filter(
-                    $notifications,
-                    static fn (array $notification): bool =>
-                        $notification['status'] === 'unread'
-                )
-            );
+                // Mantener solamente una pagina y un elemento adicional.
+                usort($notifications, $compare);
 
-            // Ordenar por fecha e identificador.
-            // El identificador resuelve fechas iguales.
-            usort(
-                $notifications,
-                static function (
-                    array $first,
-                    array $second
-                ): int {
-                    $timeComparison = strcmp(
-                        $second['_sortTime'],
-                        $first['_sortTime']
-                    );
-
-                    if ($timeComparison !== 0) {
-                        return $timeComparison;
-                    }
-
-                    return strcmp(
-                        $second['id'],
-                        $first['id']
-                    );
+                if (count($notifications) > self::PAGE_LIMIT + 1) {
+                    array_pop($notifications);
                 }
-            );
-
-            // Continuar despues del ultimo elemento anterior.
-            if ($cursor !== null) {
-                $notifications = array_values(
-                    array_filter(
-                        $notifications,
-                        static function (array $notification) use (
-                            $cursor
-                        ): bool {
-                            $timeComparison = strcmp(
-                                $notification['_sortTime'],
-                                $cursor['time']
-                            );
-
-                            if ($timeComparison < 0) {
-                                return true;
-                            }
-
-                            if ($timeComparison > 0) {
-                                return false;
-                            }
-
-                            return strcmp(
-                                $notification['id'],
-                                $cursor['id']
-                            ) < 0;
-                        }
-                    )
-                );
             }
 
             $hasMore = count($notifications) > self::PAGE_LIMIT;

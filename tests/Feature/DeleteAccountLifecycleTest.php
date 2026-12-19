@@ -399,6 +399,156 @@ class DeleteAccountLifecycleTest extends TestCase
         }
     }
 
+    public function test_concurrent_admin_deletions_preserve_last_admin(): void
+    {
+        $existing = $this->firestore->collection('users')
+            ->where('role', '=', 'admin')
+            ->where('status', '=', 'active')
+            ->documents();
+
+        foreach ($existing as $document) {
+            if ($document->exists()) {
+                $this->markTestSkipped(
+                    'Se requiere un emulador sin otros administradores activos.'
+                );
+            }
+        }
+
+        $uids = [$this->newTestUid(), $this->newTestUid()];
+
+        $barrier = sys_get_temp_dir()
+            . DIRECTORY_SEPARATOR
+            . 'bluepass-delete-' . bin2hex(random_bytes(8));
+
+        $this->assertTrue(mkdir($barrier, 0700));
+
+        $processes = [];
+        $references = [];
+
+        try {
+            foreach ($uids as $uid) {
+                $reference = $this->firestore
+                    ->collection('users')
+                    ->document($uid);
+
+                $references[$uid] = $reference;
+
+                $reference->create($this->userData($uid, 'admin'));
+            }
+
+            foreach ($uids as $uid) {
+                $process = new \Symfony\Component\Process\Process(
+                    [
+                        PHP_BINARY,
+                        base_path('tests/Support/DeleteAccountConcurrencyWorker.php'),
+                        $uid,
+                        $barrier,
+                    ],
+                    base_path(),
+                    [
+                        'APP_ENV' => 'testing',
+                        'FIRESTORE_EMULATOR_HOST' => '127.0.0.1:8080',
+                        'GOOGLE_CLOUD_PROJECT' => 'demo-bluepass-hu04',
+                    ]
+                );
+
+                $process->setTimeout(90);
+                $processes[$uid] = $process;
+                $process->start();
+            }
+
+            $deadline = microtime(true) + 30;
+
+            while (true) {
+                clearstatcache();
+
+                $ready = true;
+
+                foreach ($uids as $uid) {
+                    if (!is_file($barrier . DIRECTORY_SEPARATOR . 'ready-' . $uid)) {
+                        $ready = false;
+                    }
+
+                    if (!$processes[$uid]->isRunning()) {
+                        $this->fail($processes[$uid]->getErrorOutput());
+                    }
+                }
+
+                if ($ready) {
+                    break;
+                }
+
+                if (microtime(true) >= $deadline) {
+                    $this->fail('Los workers no iniciaron a tiempo.');
+                }
+
+                usleep(10000);
+            }
+
+            $this->assertNotFalse(
+                file_put_contents($barrier . DIRECTORY_SEPARATOR . 'start', 'start')
+            );
+
+            $results = [];
+
+            foreach ($processes as $process) {
+                $process->wait();
+
+                $this->assertTrue(
+                    $process->isSuccessful(),
+                    $process->getErrorOutput()
+                );
+
+                $results[] = json_decode(
+                    $process->getOutput(),
+                    true,
+                    512,
+                    JSON_THROW_ON_ERROR
+                );
+            }
+
+            $this->assertEqualsCanonicalizing(
+                [200, 409],
+                array_column($results, 'httpStatus'),
+                json_encode($results)
+            );
+
+            $active = 0;
+
+            foreach ($results as $result) {
+                $snapshot = $references[$result['uid']]->snapshot();
+
+                if ($result['httpStatus'] === 200) {
+                    $this->assertTrue($result['authDeleted']);
+                    $this->assertFalse($snapshot->exists());
+                } else {
+                    $this->assertFalse($result['authDeleted']);
+                    $this->assertTrue($snapshot->exists());
+                    $this->assertSame('active', $snapshot->data()['status']);
+                    $active++;
+                }
+            }
+
+            $this->assertSame(1, $active);
+        } finally {
+            foreach ($processes as $process) {
+                if ($process->isRunning()) {
+                    $process->stop(1);
+                }
+            }
+
+            foreach ($references as $reference) {
+                $reference->delete();
+            }
+
+            foreach (glob($barrier . DIRECTORY_SEPARATOR . '*') ?: [] as $file) {
+                unlink($file);
+            }
+
+            rmdir($barrier);
+        }
+    }
+
     private function executeDeletion(
         string $uid,
         Auth $auth,
