@@ -96,8 +96,10 @@ class DeleteAccountController extends Controller
                 ->document($uid);
 
             // Bloquear la cuenta mientras se prepara la eliminacion.
-            $result = \App\Services\FirestoreProtectedTransactionRunner::run($firestore,
-                function (Transaction $transaction) use (
+            $result = $this->prepareDeletionWithRetry(
+                $firestore,
+                $role,
+                function (Transaction $transaction, array $admins) use (
                     $userDocument,
                     $uid,
                     $role,
@@ -139,11 +141,6 @@ class DeleteAccountController extends Controller
                     }
 
                     if ($role === 'admin') {
-
-                        $admins = $firestore->collection('users')
-                            ->where('role', '=', 'admin')
-                            ->where('status', '=', 'active')
-                            ->documents();
 
                         $hasOtherAdmin = false;
 
@@ -372,6 +369,63 @@ class DeleteAccountController extends Controller
                 'message' => 'No fue posible completar la eliminacion.',
             ], 500);
         }
+    }
+
+    private function prepareDeletionWithRetry(
+        FirestoreClient $firestore,
+        string $role,
+        callable $callback
+    ): array {
+        $maxAttempts = 5;
+
+        for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+            try {
+                $admins = [];
+
+                // Consultar candidatos antes de adquirir bloqueos.
+                if ($role === 'admin') {
+                    $documents = $firestore
+                        ->collection('users')
+                        ->where('role', '=', 'admin')
+                        ->where('status', '=', 'active')
+                        ->documents();
+
+                    foreach ($documents as $document) {
+                        if ($document->exists()) {
+                            $admins[] = $document;
+                        }
+                    }
+                }
+
+                // El callback verifica nuevamente cada candidato
+                // dentro de la transaccion protegida.
+                return \App\Services\FirestoreProtectedTransactionRunner::run(
+                    $firestore,
+                    static function (
+                        Transaction $transaction
+                    ) use ($callback, $admins): array {
+                        return $callback($transaction, $admins);
+                    }
+                );
+            } catch (
+                \Google\Cloud\Core\Exception\AbortedException $exception
+            ) {
+                if ($attempt === $maxAttempts) {
+                    throw $exception;
+                }
+
+                $delay = min(
+                    1000000,
+                    100000 * (2 ** ($attempt - 1))
+                );
+
+                usleep($delay + random_int(25000, 150000));
+            }
+        }
+
+        throw new \RuntimeException(
+            'No fue posible preparar la eliminacion.'
+        );
     }
 
     private function hasRelatedRecords(
