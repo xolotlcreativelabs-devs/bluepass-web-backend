@@ -90,7 +90,14 @@ class PurchaseNotificationController extends Controller
 
                 if (
                     ($data['channel'] ?? null) !== 'in_app' ||
-                    ($data['type'] ?? null) !== 'purchase_confirmed'
+                    !in_array(
+                            $data['type'] ?? null,
+                            [
+                                'purchase_confirmed',
+                                ...\App\Services\CustomerRefundNotificationService::TYPES,
+                            ],
+                            true
+                        )
                 ) {
                     continue;
                 }
@@ -107,6 +114,15 @@ class PurchaseNotificationController extends Controller
                     'id' => $document->id(),
                     'orderId' => $data['orderId'] ?? null,
                     'type' => $data['type'],
+                    ...(
+                        in_array(
+                            $data['type'],
+                            \App\Services\CustomerRefundNotificationService::TYPES,
+                            true
+                        )
+                            ? ['refundId' => $data['refundId'] ?? null]
+                            : []
+                    ),
                     'title' => $data['title'] ?? '',
                     'message' => $data['message'] ?? '',
                     'status' => $status,
@@ -308,7 +324,14 @@ class PurchaseNotificationController extends Controller
                         !is_array($data) ||
                         ($data['userId'] ?? null) !== $uid ||
                         ($data['channel'] ?? null) !== 'in_app' ||
-                        ($data['type'] ?? null) !== 'purchase_confirmed'
+                        !in_array(
+                            $data['type'] ?? null,
+                            [
+                                'purchase_confirmed',
+                                ...\App\Services\CustomerRefundNotificationService::TYPES,
+                            ],
+                            true
+                        )
                     ) {
                         return ['found' => false];
                     }

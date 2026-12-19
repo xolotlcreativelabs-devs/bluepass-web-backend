@@ -315,9 +315,42 @@ class RefundService
                     'updatedAt' => $now,
                 ];
 
+                $adminRecipients = RefundEnvironment::usesDemoCollections($firestore)
+                    ? []
+                    : AdminNotificationService::activeRecipients(
+                        $firestore,
+                        $transaction
+                    );
+
                 $transaction->create(
                     $refundRef,
                     $refund
+                );
+
+                if (!RefundEnvironment::usesDemoCollections($firestore)) {
+                    CustomerRefundNotificationService::create(
+                        $firestore,
+                        $transaction,
+                        $uid,
+                        $orderId,
+                        $refundId,
+                        'requested',
+                        $now
+                    );
+                }
+
+                AdminNotificationService::notifyRecipients(
+                    $firestore,
+                    $transaction,
+                    $adminRecipients,
+                    $refundId,
+                    'refund_requested',
+                    [
+                        'refundId' => $refundId,
+                        'orderId' => $orderId,
+                        'eventId' => $order['eventId'],
+                    ],
+                    $now
                 );
 
                 $transaction->create(
@@ -868,6 +901,18 @@ class RefundService
                     $refundRef,
                     $updates
                 );
+
+                if (!RefundEnvironment::usesDemoCollections($firestore)) {
+                    CustomerRefundNotificationService::create(
+                        $firestore,
+                        $transaction,
+                        $refund['userId'],
+                        $refund['orderId'],
+                        $refundId,
+                        $status,
+                        $now
+                    );
+                }
 
                 $transaction->create(
                     $auditRef,

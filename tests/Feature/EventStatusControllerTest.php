@@ -288,7 +288,7 @@ class EventStatusControllerTest extends TestCase
         // El ID se utiliza en auditoría y en la respuesta.
         if ($newStatus !== null) {
             $document->shouldReceive('id')
-                ->times(3)
+                ->times(in_array($newStatus, ['published', 'cancelled'], true) ? 4 : 3)
                 ->andReturn('evento-prueba');
         }
 

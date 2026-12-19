@@ -460,3 +460,23 @@ Route::middleware([
         [\App\Http\Controllers\Api\SellerEventStaffController::class, 'reactivate']
     );
 });
+
+/*
+|--------------------------------------------------------------------------
+| Notificaciones de administradores
+|--------------------------------------------------------------------------
+*/
+
+Route::middleware(['throttle:bluepass-api', 'firebase.auth:admin'])
+    ->prefix('admin')
+    ->group(function (): void {
+        Route::get(
+            '/notifications',
+            [\App\Http\Controllers\Api\AdminNotificationController::class, 'index']
+        );
+
+        Route::patch(
+            '/notifications/{notificationId}/read',
+            [\App\Http\Controllers\Api\AdminNotificationController::class, 'markRead']
+        );
+    });

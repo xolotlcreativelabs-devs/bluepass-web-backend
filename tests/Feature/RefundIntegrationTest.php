@@ -2228,6 +2228,34 @@ class RefundIntegrationTest extends TestCase
 
         $beforeAudits = $this->audits($id);
 
+        $notificationRefs = [];
+
+        foreach ([
+            'refund_requested',
+            'refund_approved',
+            'refund_rejected',
+        ] as $type) {
+            $notificationRefs[] = $this->firestore
+                ->collection('notifications')
+                ->document(hash('sha256', $type . ':' . $id));
+        }
+
+        $notificationRefs[] = $this->firestore
+            ->collection('admin_notifications')
+            ->document($this->adminId)
+            ->collection('items')
+            ->document(hash('sha256', 'refund_requested:' . $id));
+
+        $beforeNotifications = [];
+
+        foreach ($notificationRefs as $reference) {
+            $snapshot = $reference->snapshot();
+
+            $beforeNotifications[] = $snapshot->exists()
+                ? $snapshot->data()
+                : null;
+        }
+
         $conflictId = $this->prefix
             . '-audit-conflict';
 
@@ -2274,6 +2302,10 @@ class RefundIntegrationTest extends TestCase
                             $conflictRef,
                             &$callbackCompleted
                         ) {
+                            $guard = new \App\Services\FirestoreAtomicTransactionGuard();
+
+                            $guard->protect($transaction);
+
                             $result = $callback(
                                 $transaction
                             );
@@ -2331,6 +2363,16 @@ class RefundIntegrationTest extends TestCase
         // Confirmar que las validaciones y escrituras
         // preparadas por el servicio si fueron ejecutadas.
         $this->assertTrue($callbackCompleted);
+
+        foreach ($notificationRefs as $index => $reference) {
+            $snapshot = $reference->snapshot();
+
+            $this->assertEquals(
+                $beforeNotifications[$index],
+                $snapshot->exists() ? $snapshot->data() : null,
+                'Una transaccion fallida modifico una notificacion.'
+            );
+        }
 
         $this->assertNotNull($failure);
 
@@ -2609,5 +2651,268 @@ class RefundIntegrationTest extends TestCase
         } finally {
             parent::tearDown();
         }
+    }
+
+    public function test_customer_receives_refund_notifications(): void
+    {
+        foreach (['approved', 'rejected'] as $status) {
+            $order = $this->createOrder();
+            $id = $this->createRefund($order);
+
+            $requestedId = hash(
+                'sha256',
+                'refund_requested:' . $id
+            );
+
+            $requested = $this->read(
+                'notifications',
+                $requestedId
+            );
+
+            $this->assertSame(
+                $this->customerId,
+                $requested['userId']
+            );
+
+            $this->assertSame(
+                'refund_requested',
+                $requested['type']
+            );
+
+            $this->assertSame(
+                $id,
+                $requested['refundId']
+            );
+
+            $this->authenticate($this->adminId);
+
+            $payload = [
+                'status' => $status,
+                'reason' => 'Solicitud revisada administrativamente.',
+            ];
+
+            $this->patchJson(
+                $this->decisionUrl($id),
+                $payload
+            )->assertOk();
+
+            $type = 'refund_' . $status;
+
+            $notificationId = hash(
+                'sha256',
+                $type . ':' . $id
+            );
+
+            $notification = $this->read(
+                'notifications',
+                $notificationId
+            );
+
+            $this->assertSame(
+                $this->customerId,
+                $notification['userId']
+            );
+
+            $this->assertSame(
+                $type,
+                $notification['type']
+            );
+
+            $this->assertSame(
+                $id,
+                $notification['refundId']
+            );
+
+            $this->assertSame(
+                'unread',
+                $notification['status']
+            );
+
+            $this->assertNull(
+                $notification['readAt']
+            );
+
+            $this->assertInstanceOf(
+                Timestamp::class,
+                $notification['createdAt']
+            );
+
+            $this->patchJson(
+                $this->decisionUrl($id),
+                $payload
+            )
+                ->assertOk()
+                ->assertJsonPath('changed', false);
+
+            $this->assertEquals(
+                $notification,
+                $this->read(
+                    'notifications',
+                    $notificationId
+                )
+            );
+
+            $this->getJson(
+                '/api/users/me/notifications'
+            )->assertForbidden();
+
+            $this->authenticate($this->otherCustomerId);
+
+            $this->getJson('/api/users/me/notifications')
+                ->assertOk()
+                ->assertJsonMissing([
+                    'id' => $notificationId,
+                ]);
+
+            $this->patchJson(
+                '/api/users/me/notifications/' .
+                $notificationId . '/read'
+            )->assertNotFound();
+
+            $this->assertSame(
+                'unread',
+                $this->read(
+                    'notifications',
+                    $notificationId
+                )['status']
+            );
+
+            $this->authenticate($this->customerId);
+
+            $this->getJson(
+                '/api/users/me/notifications'
+            )
+                ->assertOk()
+                ->assertJsonFragment([
+                    'id' => $notificationId,
+                    'type' => $type,
+                    'refundId' => $id,
+                    'status' => 'unread',
+                ]);
+
+            $this->patchJson(
+                '/api/users/me/notifications/' .
+                $notificationId . '/read'
+            )->assertOk();
+
+            $read = $this->read(
+                'notifications',
+                $notificationId
+            );
+
+            $this->assertSame(
+                'read',
+                $read['status']
+            );
+
+            $this->assertInstanceOf(
+                Timestamp::class,
+                $read['readAt']
+            );
+
+            $this->patchJson(
+                '/api/users/me/notifications/' .
+                $notificationId . '/read'
+            )->assertOk();
+
+            $this->assertEquals(
+                $read['readAt'],
+                $this->read(
+                    'notifications',
+                    $notificationId
+                )['readAt']
+            );
+        }
+    }
+
+    public function test_refund_notifies_only_active_administrators(): void
+    {
+        $secondAdmin = $this->createUser('admin');
+
+        $inactiveAdmin = $this->createUser(
+            'admin',
+            'suspended'
+        );
+
+        $order = $this->createOrder();
+
+        $id = $this->createRefund($order);
+
+        $notificationId = hash(
+            'sha256',
+            'refund_requested:' . $id
+        );
+
+        foreach ([$this->adminId, $secondAdmin] as $uid) {
+            $reference = $this->firestore
+                ->collection('admin_notifications')
+                ->document($uid)
+                ->collection('items')
+                ->document($notificationId);
+
+            $this->documents[] = $reference;
+
+            $snapshot = $reference->snapshot();
+
+            $this->assertTrue($snapshot->exists());
+
+            $data = $snapshot->data();
+
+            $this->assertSame($uid, $data['userId']);
+            $this->assertSame('refund_requested', $data['type']);
+            $this->assertSame('unread', $data['status']);
+
+            $this->assertSame(
+                $id,
+                $data['references']['refundId']
+            );
+
+            $this->authenticate($uid);
+
+            $this->getJson('/api/admin/notifications')
+                ->assertOk()
+                ->assertJsonFragment([
+                    'id' => $notificationId,
+                    'type' => 'refund_requested',
+                    'status' => 'unread',
+                ]);
+        }
+
+        foreach ([
+            $inactiveAdmin,
+            $this->customerId,
+            $this->sellerId,
+            $this->staffId,
+        ] as $uid) {
+            $snapshot = $this->firestore
+                ->collection('admin_notifications')
+                ->document($uid)
+                ->collection('items')
+                ->document($notificationId)
+                ->snapshot();
+
+            $this->assertFalse($snapshot->exists());
+        }
+
+        $this->authenticate($this->adminId);
+
+        $this->patchJson(
+            '/api/admin/notifications/' .
+            $notificationId . '/read'
+        )->assertOk();
+
+        $this->authenticate($secondAdmin);
+
+        $this->getJson('/api/admin/notifications')
+            ->assertOk()
+            ->assertJsonFragment([
+                'id' => $notificationId,
+                'status' => 'unread',
+            ]);
+
+        $this->authenticate($this->customerId);
+
+        $this->getJson('/api/admin/notifications')
+            ->assertForbidden();
     }
 }

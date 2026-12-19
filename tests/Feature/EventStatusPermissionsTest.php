@@ -305,7 +305,7 @@ class EventStatusPermissionsTest extends TestCase
         if ($canUpdate) {
             // El ID se utiliza en la auditoría y en la respuesta.
             $eventDocument->shouldReceive('id')
-                ->times(3)
+                ->times(in_array($requestedStatus, ['published', 'cancelled'], true) ? 4 : 3)
                 ->andReturn('evento-prueba');
         }
 
