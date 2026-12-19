@@ -228,9 +228,181 @@ class DeleteAccountLifecycleTest extends TestCase
         }
     }
 
+    public function test_seller_can_delete_own_account(): void
+    {
+        $uid = $this->newTestUid();
+        $user = $this->firestore->collection('users')->document($uid);
+        $seller = $this->firestore->collection('sellerProfiles')->document($uid);
+
+        try {
+            $user->set($this->userData($uid, 'seller'));
+            $seller->set(['userId' => $uid]);
+
+            $auth = $this->mockAuthentication($uid);
+            $auth->shouldReceive('deleteUser')->once()->with($uid);
+
+            $response = $this->executeDeletion($uid, $auth, 'seller');
+
+            $this->assertSame(
+                200,
+                $response->getStatusCode(),
+                $response->getContent()
+            );
+
+            $this->assertFalse($user->snapshot()->exists());
+            $this->assertFalse($seller->snapshot()->exists());
+        } finally {
+            $user->delete();
+            $seller->delete();
+        }
+    }
+
+    public function test_seller_with_event_cannot_delete_account(): void
+    {
+        $uid = $this->newTestUid();
+        $user = $this->firestore->collection('users')->document($uid);
+        $event = $this->firestore->collection('events')->newDocument();
+
+        try {
+            $user->set($this->userData($uid, 'seller'));
+            $event->set(['sellerId' => $uid]);
+
+            $auth = $this->mockAuthentication($uid);
+            $auth->shouldNotReceive('deleteUser');
+
+            $response = $this->executeDeletion($uid, $auth, 'seller');
+
+            $this->assertSame(
+                409,
+                $response->getStatusCode(),
+                $response->getContent()
+            );
+
+            $this->assertSame(
+                'active',
+                $user->snapshot()->data()['status']
+            );
+        } finally {
+            $event->delete();
+            $user->delete();
+        }
+    }
+
+    public function test_seller_with_staff_cannot_delete_account(): void
+    {
+        $uid = $this->newTestUid();
+        $staffUid = $this->newTestUid();
+
+        $user = $this->firestore->collection('users')->document($uid);
+        $staff = $this->firestore->collection('users')->document($staffUid);
+
+        try {
+            $user->set($this->userData($uid, 'seller'));
+
+            $staff->set(array_merge(
+                $this->userData($staffUid, 'staff'),
+                ['sellerId' => $uid]
+            ));
+
+            $auth = $this->mockAuthentication($uid);
+            $auth->shouldNotReceive('deleteUser');
+
+            $response = $this->executeDeletion($uid, $auth, 'seller');
+
+            $this->assertSame(
+                409,
+                $response->getStatusCode(),
+                $response->getContent()
+            );
+
+            $this->assertSame(
+                'active',
+                $user->snapshot()->data()['status']
+            );
+
+            $this->assertTrue($staff->snapshot()->exists());
+        } finally {
+            $staff->delete();
+            $user->delete();
+        }
+    }
+
+    public function test_admin_can_delete_when_another_admin_exists(): void
+    {
+        $uid = $this->newTestUid();
+        $otherUid = $this->newTestUid();
+
+        $user = $this->firestore->collection('users')->document($uid);
+        $other = $this->firestore->collection('users')->document($otherUid);
+
+        try {
+            $user->set($this->userData($uid, 'admin'));
+            $other->set($this->userData($otherUid, 'admin'));
+
+            $auth = $this->mockAuthentication($uid);
+            $auth->shouldReceive('deleteUser')->once()->with($uid);
+
+            $response = $this->executeDeletion($uid, $auth, 'admin');
+
+            $this->assertSame(
+                200,
+                $response->getStatusCode(),
+                $response->getContent()
+            );
+
+            $this->assertFalse($user->snapshot()->exists());
+            $this->assertTrue($other->snapshot()->exists());
+        } finally {
+            $user->delete();
+            $other->delete();
+        }
+    }
+
+    public function test_last_active_admin_cannot_delete_account(): void
+    {
+        $existing = $this->firestore->collection('users')
+            ->where('role', '=', 'admin')
+            ->where('status', '=', 'active')
+            ->documents();
+
+        foreach ($existing as $document) {
+            if ($document->exists()) {
+                $this->markTestSkipped(
+                    'Se requiere un emulador sin otros administradores activos.'
+                );
+            }
+        }
+
+        $uid = $this->newTestUid();
+        $user = $this->firestore->collection('users')->document($uid);
+
+        try {
+            $user->set($this->userData($uid, 'admin'));
+
+            $auth = $this->mockAuthentication($uid);
+            $auth->shouldNotReceive('deleteUser');
+
+            $response = $this->executeDeletion($uid, $auth, 'admin');
+
+            $this->assertSame(
+                409,
+                $response->getStatusCode(),
+                $response->getContent()
+            );
+
+            $this->assertSame(
+                'active',
+                $user->snapshot()->data()['status']
+            );
+        } finally {
+            $user->delete();
+        }
+    }
+
     private function executeDeletion(
         string $uid,
-        Auth $auth
+        Auth $auth,
+        string $role = 'customer'
     ): \Illuminate\Http\JsonResponse {
         $request = Request::create('/api/users/me', 'DELETE');
 
@@ -242,7 +414,7 @@ class DeleteAccountLifecycleTest extends TestCase
         $request->attributes->set('firebase_uid', $uid);
 
         $request->attributes->set('firebase_profile', [
-            'role' => 'customer',
+            'role' => $role,
             'status' => 'active',
         ]);
 
@@ -275,13 +447,16 @@ class DeleteAccountLifecycleTest extends TestCase
         return $auth;
     }
 
-    private function userData(string $uid): array
+    private function userData(
+        string $uid,
+        string $role = 'customer'
+    ): array
     {
         return [
             'authSubject' => $uid,
             'name' => 'Usuario de prueba',
             'email' => $uid . '@example.test',
-            'role' => 'customer',
+            'role' => $role,
             'status' => 'active',
         ];
     }

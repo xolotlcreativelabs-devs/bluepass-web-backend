@@ -310,9 +310,12 @@ class AuditLogger
      */
     public function prepareAccountLifecycle(
         string $action,
-        string $uid
+        string $uid,
+        string $role = 'customer'
     ): ?array {
         if (
+            !in_array($role, ['customer', 'seller', 'admin'], true) ||
+            ($action === 'account_registration' && $role !== 'customer') ||
             !in_array(
                 $action,
                 ['account_registration', 'account_deletion'],
@@ -331,7 +334,7 @@ class AuditLogger
             'resourceType' => 'users',
             'resourceId' => $uid,
             'actorId' => $uid,
-            'actorRole' => 'customer',
+            'actorRole' => $role,
             'changedFields' => $action === 'account_registration'
                 ? ['role', 'status']
                 : ['status'],
