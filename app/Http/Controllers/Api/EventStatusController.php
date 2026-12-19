@@ -315,6 +315,16 @@ class EventStatusController extends Controller
                         ->collection('audit_logs')
                         ->newDocument();
 
+                    $adminRecipients = [];
+
+                    if (in_array($newStatus, ['published', 'cancelled'], true)) {
+                        $adminRecipients =
+                            \App\Services\AdminNotificationService::activeRecipients(
+                                $firestore,
+                                $transaction
+                            );
+                    }
+
                     // Modificar el estado del evento.
                     if ($commercialPrepared !== null) {
                         $commercialCoordinator->apply(
@@ -349,6 +359,22 @@ class EventStatusController extends Controller
                         $event,
                         $newStatus
                     );
+
+                    if (in_array($newStatus, ['published', 'cancelled'], true)) {
+                        \App\Services\AdminNotificationService::notifyRecipients(
+                            $firestore,
+                            $transaction,
+                            $adminRecipients,
+                            $auditDocument->id(),
+                            $newStatus === 'published'
+                                ? 'event_published'
+                                : 'event_cancelled',
+                            ['eventId' => $document->id()],
+                            new \Google\Cloud\Core\Timestamp(
+                                new \DateTimeImmutable()
+                            )
+                        );
+                    }
 
                     return [
                         'code' => 200,

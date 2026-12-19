@@ -124,15 +124,45 @@ class SupportRequestController extends Controller
                 ->collection('support_requests')
                 ->newDocument();
 
-            $document->set([
-                'userId' => $uid,
-                'category' => $data['category'],
-                'description' => $description,
-                'orderId' => $orderId,
-                'status' => 'pending',
-                'createdAt' => FieldValue::serverTimestamp(),
-                'updatedAt' => FieldValue::serverTimestamp(),
-            ]);
+            \App\Services\FirestoreProtectedTransactionRunner::run(
+                $firestore,
+                function ($transaction) use (
+                    $firestore,
+                    $document,
+                    $uid,
+                    $data,
+                    $description,
+                    $orderId
+                ): void {
+                    $recipients =
+                        \App\Services\AdminNotificationService::activeRecipients(
+                            $firestore,
+                            $transaction
+                        );
+
+                    $transaction->create($document, [
+                        'userId' => $uid,
+                        'category' => $data['category'],
+                        'description' => $description,
+                        'orderId' => $orderId,
+                        'status' => 'pending',
+                        'createdAt' => FieldValue::serverTimestamp(),
+                        'updatedAt' => FieldValue::serverTimestamp(),
+                    ]);
+
+                    \App\Services\AdminNotificationService::notifyRecipients(
+                        $firestore,
+                        $transaction,
+                        $recipients,
+                        $document->id(),
+                        'support_requested',
+                        ['supportRequestId' => $document->id()],
+                        new \Google\Cloud\Core\Timestamp(
+                            new \DateTimeImmutable()
+                        )
+                    );
+                }
+            );
 
             return response()->json([
                 'message' => 'Solicitud de soporte registrada correctamente.',

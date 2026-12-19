@@ -632,6 +632,11 @@ class MultiTicketIssuanceService
 
         $timestamp = new Timestamp($now);
 
+        $adminRecipients = AdminNotificationService::activeRecipients(
+            $this->firestore,
+            $transaction
+        );
+
         // Registrar el cobro autorizado junto con la emision.
         if ($authorizedPresentialPayment !== null) {
             app(PresentialPaymentService::class)->persist(
@@ -846,6 +851,19 @@ class MultiTicketIssuanceService
                 'createdAt' => $timestamp,
             ]);
         }
+
+        AdminNotificationService::notifyRecipients(
+            $this->firestore,
+            $transaction,
+            $adminRecipients,
+            $orderId,
+            'sale_confirmed',
+            [
+                'orderId' => $orderId,
+                'eventId' => $eventId,
+            ],
+            $timestamp
+        );
 
         // Registrar el aviso privado al propietario del evento.
         SellerNotificationService::saleConfirmed(
