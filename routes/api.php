@@ -480,3 +480,39 @@ Route::middleware(['throttle:bluepass-api', 'firebase.auth:admin'])
             [\App\Http\Controllers\Api\AdminNotificationController::class, 'markRead']
         );
     });
+
+
+// Invitaciones administrativas.
+Route::middleware([
+    'throttle:bluepass-api',
+    'firebase.auth:admin',
+])->prefix('admin/invitations')->group(function () {
+    Route::get(
+        '/',
+        [\App\Http\Controllers\Api\AdminInvitationController::class, 'index']
+    );
+
+    Route::post(
+        '/',
+        [\App\Http\Controllers\Api\AdminInvitationController::class, 'store']
+    );
+
+    Route::delete(
+        '/{id}',
+        [\App\Http\Controllers\Api\AdminInvitationController::class, 'destroy']
+    )->where('id', '[a-f0-9]{64}');
+});
+
+Route::middleware('throttle:bluepass-api')
+    ->prefix('auth/admin-invitations')
+    ->group(function () {
+        Route::post(
+            '/validate',
+            [\App\Http\Controllers\Api\AdminInvitationController::class, 'validateInvitation']
+        );
+
+        Route::post(
+            '/accept',
+            [\App\Http\Controllers\Api\AdminInvitationController::class, 'accept']
+        );
+    });
