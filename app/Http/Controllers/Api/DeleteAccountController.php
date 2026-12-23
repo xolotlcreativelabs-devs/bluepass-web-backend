@@ -250,7 +250,19 @@ class DeleteAccountController extends Controller
 
             $authDeletionStarted = true;
             $auth->deleteUser($uid);
-            $authDeleted = true;
+
+            // Confirmar que la identidad realmente fue eliminada.
+            try {
+                $auth->getUser($uid);
+            } catch (\Kreait\Firebase\Exception\Auth\UserNotFound $exception) {
+                $authDeleted = true;
+            }
+
+            if (!$authDeleted) {
+                throw new \RuntimeException(
+                    'Firebase Authentication conserva la identidad.'
+                );
+            }
 
             // Eliminar el perfil solo despues de confirmar
             // que Firebase Authentication elimino la identidad.

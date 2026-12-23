@@ -75,6 +75,22 @@ try {
             $deleted = true;
         });
 
+    $auth->shouldReceive('getUser')
+        ->with($uid)
+        ->atMost()
+        ->once()
+        ->andReturnUsing(function () use (&$deleted) {
+            if (!$deleted) {
+                throw new RuntimeException(
+                    'Deletion was not executed'
+                );
+            }
+
+            throw new \Kreait\Firebase\Exception\Auth\UserNotFound(
+                'Identity deleted'
+            );
+        });
+
     $request = Request::create('/api/users/me', 'DELETE');
 
     $request->headers->set(
