@@ -122,6 +122,15 @@ class AccountLifecycleAuditIntegrationTest extends TestCase
             ->once()
             ->with($this->uid);
 
+        $auth->shouldReceive('getUser')
+            ->once()
+            ->with($this->uid)
+            ->andThrow(
+                new \Kreait\Firebase\Exception\Auth\UserNotFound(
+                    'Identity deleted'
+                )
+            );
+
         $request = Request::create(
             '/api/users/me',
             'DELETE'

@@ -55,6 +55,15 @@ class DeleteAccountLifecycleTest extends TestCase
                 ->once()
                 ->with($uid);
 
+            $auth->shouldReceive('getUser')
+                ->once()
+                ->with($uid)
+                ->andThrow(
+                    new \Kreait\Firebase\Exception\Auth\UserNotFound(
+                        'Identity deleted'
+                    )
+                );
+
             $response = $this->executeDeletion($uid, $auth);
 
             $this->assertSame(200, $response->getStatusCode());
@@ -183,6 +192,60 @@ class DeleteAccountLifecycleTest extends TestCase
         }
     }
 
+    public function test_does_not_confirm_deletion_when_identity_still_exists(): void
+    {
+        $uid = $this->newTestUid();
+
+        $user = $this->firestore
+            ->collection('users')
+            ->document($uid);
+
+        try {
+            $user->set($this->userData($uid));
+
+            $auth = $this->mockAuthentication($uid);
+
+            $auth->shouldReceive('deleteUser')
+                ->once()
+                ->with($uid);
+
+            $identity = UserRecord::fromResponseData([
+                'localId' => $uid,
+                'email' => $uid . '@example.test',
+                'emailVerified' => true,
+                'disabled' => false,
+                'createdAt' => (string) (time() * 1000),
+            ]);
+
+            $auth->shouldReceive('getUser')
+                ->twice()
+                ->with($uid)
+                ->andReturn($identity);
+
+            $response = $this->executeDeletion($uid, $auth);
+
+            $this->assertSame(500, $response->getStatusCode());
+
+            $body = json_decode($response->getContent(), true);
+
+            $this->assertSame(
+                'ACCOUNT_DELETION_FAILED_RESTORED',
+                $body['code'] ?? null
+            );
+
+            $snapshot = $user->snapshot();
+
+            $this->assertTrue($snapshot->exists());
+
+            $this->assertSame(
+                'active',
+                $snapshot->data()['status'] ?? null
+            );
+        } finally {
+            $user->delete();
+        }
+    }
+
     public function test_does_not_delete_nonexistent_account(): void
     {
         $uid = $this->newTestUid();
@@ -240,6 +303,15 @@ class DeleteAccountLifecycleTest extends TestCase
 
             $auth = $this->mockAuthentication($uid);
             $auth->shouldReceive('deleteUser')->once()->with($uid);
+
+            $auth->shouldReceive('getUser')
+                ->once()
+                ->with($uid)
+                ->andThrow(
+                    new \Kreait\Firebase\Exception\Auth\UserNotFound(
+                        'Identity deleted'
+                    )
+                );
 
             $response = $this->executeDeletion($uid, $auth, 'seller');
 
@@ -341,6 +413,15 @@ class DeleteAccountLifecycleTest extends TestCase
 
             $auth = $this->mockAuthentication($uid);
             $auth->shouldReceive('deleteUser')->once()->with($uid);
+
+            $auth->shouldReceive('getUser')
+                ->once()
+                ->with($uid)
+                ->andThrow(
+                    new \Kreait\Firebase\Exception\Auth\UserNotFound(
+                        'Identity deleted'
+                    )
+                );
 
             $response = $this->executeDeletion($uid, $auth, 'admin');
 

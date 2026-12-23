@@ -733,25 +733,21 @@ class GoogleAuthIntegrationTest extends TestCase
         $this->assertCount(0, $this->auditRecords());
     }
 
-    public function test_google_privileged_roles_cannot_delete_account(): void
+    public function test_google_staff_cannot_delete_account(): void
     {
-        $this->createProfile();
+        $this->createProfile([
+            'role' => 'staff',
+        ]);
 
-        foreach (['admin', 'seller', 'staff'] as $role) {
-            $this->profileReference()->update([
-                ['path' => 'role', 'value' => $role],
-            ]);
+        $this->authenticate();
 
-            $this->authenticate();
+        $this->withToken(self::TOKEN)
+            ->deleteJson('/api/users/me')
+            ->assertStatus(403);
 
-            $this->withToken(self::TOKEN)
-                ->deleteJson('/api/users/me')
-                ->assertStatus(403);
-
-            $this->assertTrue(
-                $this->profileReference()->snapshot()->exists()
-            );
-        }
+        $this->assertTrue(
+            $this->profileReference()->snapshot()->exists()
+        );
     }
 
     public function test_recent_google_authentication_allows_account_deletion(): void
@@ -789,13 +785,26 @@ class GoogleAuthIntegrationTest extends TestCase
             ->with(self::TOKEN, false)
             ->andReturn($token);
 
+        $deleted = false;
+
         $auth->shouldReceive('getUser')
             ->with($this->uid)
-            ->andReturn($user);
+            ->andReturnUsing(function () use (&$deleted, $user) {
+                if ($deleted) {
+                    throw new \Kreait\Firebase\Exception\Auth\UserNotFound(
+                        'Identity deleted'
+                    );
+                }
+
+                return $user;
+            });
 
         $auth->shouldReceive('deleteUser')
             ->once()
-            ->with($this->uid);
+            ->with($this->uid)
+            ->andReturnUsing(function () use (&$deleted): void {
+                $deleted = true;
+            });
 
         $this->app->instance(Auth::class, $auth);
 
