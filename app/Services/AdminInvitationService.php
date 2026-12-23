@@ -33,6 +33,23 @@ final class AdminInvitationService
         return $this->firestore->collection('users');
     }
 
+    private function emailHasProfile(
+        Transaction $transaction,
+        string $email
+    ): bool {
+        $query = $this->users()
+            ->where('email', '=', $email)
+            ->limit(1);
+
+        foreach ($transaction->runQuery($query) as $document) {
+            if ($document->exists()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function audit(
         Transaction $transaction,
         string $action,
@@ -113,7 +130,8 @@ final class AdminInvitationService
     public function create(
         string $adminId,
         string $email,
-        string $token
+        string $token,
+        ?string $recipientUid = null
     ): array {
         $id = AdminInvitationSecurity::tokenHash($token);
 
@@ -131,7 +149,7 @@ final class AdminInvitationService
             Transaction $transaction
         ) use (
             $adminId, $email, $id,
-            $reference, $recipientRef, $ownerRef
+            $reference, $recipientRef, $ownerRef, $recipientUid
         ): array {
             $now = time();
 
@@ -146,6 +164,28 @@ final class AdminInvitationService
                 )
             ) {
                 return $this->error(403, 'Administrador no autorizado.');
+            }
+
+            // Una identidad de Firebase no equivale a una cuenta
+            // registrada en BluePass.
+            if ($recipientUid !== null) {
+                $recipientProfile = $transaction->snapshot(
+                    $this->users()->document($recipientUid)
+                );
+
+                if ($recipientProfile->exists()) {
+                    return $this->error(
+                        409,
+                        'El correo ya pertenece a una cuenta registrada.'
+                    );
+                }
+            }
+
+            if ($this->emailHasProfile($transaction, $email)) {
+                return $this->error(
+                    409,
+                    'El correo ya pertenece a una cuenta registrada.'
+                );
             }
 
             $issuerVersion = $this->issuerVersion($actor->data());
@@ -244,6 +284,7 @@ final class AdminInvitationService
 
             $data = [
                 'email' => $email,
+                'recipientUid' => $recipientUid,
                 'createdBy' => $adminId,
                 'issuerVersion' => $issuerVersion,
                 'status' => 'pending',
@@ -458,6 +499,21 @@ final class AdminInvitationService
             $data = $snapshot->data();
             $uid = $identity['uid'];
 
+            $expectedUid = $data['recipientUid'] ?? null;
+
+            if (
+                $expectedUid !== null &&
+                (
+                    !is_string($expectedUid) ||
+                    !hash_equals($expectedUid, $uid)
+                )
+            ) {
+                return $this->error(
+                    403,
+                    'La identidad no corresponde a la invitacion.'
+                );
+            }
+
             if (
                 !hash_equals(
                     $data['email'],
@@ -490,6 +546,16 @@ final class AdminInvitationService
             if ($user->exists()) {
                 return $this->error(
                     409, 'La identidad ya tiene un perfil registrado.'
+                );
+            }
+
+            if ($this->emailHasProfile(
+                $transaction,
+                $identity['email']
+            )) {
+                return $this->error(
+                    409,
+                    'El correo ya pertenece a una cuenta registrada.'
                 );
             }
 

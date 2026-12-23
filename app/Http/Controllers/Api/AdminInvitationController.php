@@ -161,13 +161,23 @@ final class AdminInvitationController extends Controller
         }
 
         try {
-            try {
-                $this->auth->getUserByEmail($email);
+            $recipientUid = null;
 
-                return $this->error(
-                    409,
-                    'El correo ya pertenece a una cuenta registrada.'
-                );
+            try {
+                $recipient = $this->auth->getUserByEmail($email);
+
+                if (
+                    $recipient->disabled ||
+                    !$recipient->emailVerified ||
+                    !AdminInvitationSecurity::validId($recipient->uid)
+                ) {
+                    return $this->error(
+                        409,
+                        'El correo no puede recibir una invitacion administrativa.'
+                    );
+                }
+
+                $recipientUid = $recipient->uid;
             } catch (UserNotFound) {
                 // El destinatario puede recibir una invitacion.
             }
@@ -179,7 +189,8 @@ final class AdminInvitationController extends Controller
             $result = $this->invitations->create(
                 $identity['uid'],
                 $email,
-                $token
+                $token,
+                $recipientUid
             );
 
             if ($result['httpStatus'] !== 201) {

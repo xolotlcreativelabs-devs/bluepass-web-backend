@@ -91,7 +91,8 @@ final class AdminInvitationHttpTest extends TestCase
         string $email,
         bool $verified = true,
         int $age = 60,
-        bool $disabled = false
+        bool $disabled = false,
+        ?UserRecord $recipient = null
     ): void {
         $token = Mockery::mock(UnencryptedToken::class);
 
@@ -124,10 +125,21 @@ final class AdminInvitationHttpTest extends TestCase
             ->with($uid)
             ->andReturn($user);
 
-        $auth->shouldReceive('getUserByEmail')
-            ->andThrow(new UserNotFound('Test recipient not found'));
+        if ($recipient === null) {
+            $auth->shouldReceive('getUserByEmail')
+                ->andThrow(new UserNotFound('Test recipient not found'));
+        } else {
+            $auth->shouldReceive('getUserByEmail')
+                ->with($this->email)
+                ->andReturn($recipient);
+        }
 
         $this->app->instance(Auth::class, $auth);
+
+        // Evitar reutilizar controladores con una identidad anterior.
+        foreach ($this->app['router']->getRoutes() as $route) {
+            $route->flushController();
+        }
 
         $this->withToken('invitation-test-token');
     }
@@ -396,4 +408,340 @@ final class AdminInvitationHttpTest extends TestCase
             'token' => AdminInvitationSecurity::generateToken(),
         ])->assertStatus(503);
     }
+
+    private function authenticateWithExistingRecipient(
+        bool $verified = true,
+        bool $disabled = false
+    ): void {
+        $recipient = UserRecord::fromResponseData([
+            'localId' => $this->recipientId,
+            'email' => $this->email,
+            'emailVerified' => $verified,
+            'disabled' => $disabled,
+            'createdAt' => (string) ((time() - 3600) * 1000),
+        ]);
+
+        $this->authenticate(
+            $this->adminId,
+            $this->adminId . '@example.com',
+            true,
+            60,
+            false,
+            $recipient
+        );
+    }
+
+    public function test_existing_identity_without_profile_can_receive_invitation(): void
+    {
+        $this->authenticateWithExistingRecipient();
+
+        Mail::shouldReceive('raw')->once();
+
+        $this->postJson('/api/admin/invitations', [
+            'email' => $this->email,
+        ])->assertCreated()
+            ->assertJsonPath('invitation.email', $this->email)
+            ->assertJsonPath('invitation.status', 'pending');
+
+        $this->assertFalse(
+            $this->firestore->collection('users')
+                ->document($this->recipientId)
+                ->snapshot()
+                ->exists()
+        );
+    }
+
+    private function assertExistingProfileCannotReceiveInvitation(
+        string $role
+    ): void {
+        $this->profile(
+            $this->recipientId,
+            $role,
+            $this->email
+        );
+
+        $this->authenticateWithExistingRecipient();
+
+        Mail::shouldReceive('raw')->never();
+
+        $this->postJson('/api/admin/invitations', [
+            'email' => $this->email,
+        ])->assertStatus(409);
+
+        $this->assertSame(
+            $role,
+            $this->firestore->collection('users')
+                ->document($this->recipientId)
+                ->snapshot()
+                ->data()['role']
+        );
+    }
+
+    public function test_existing_customer_identity_cannot_receive_invitation(): void
+    {
+        $this->assertExistingProfileCannotReceiveInvitation('customer');
+    }
+
+    public function test_existing_seller_identity_cannot_receive_invitation(): void
+    {
+        $this->assertExistingProfileCannotReceiveInvitation('seller');
+    }
+
+    public function test_existing_admin_identity_cannot_receive_invitation(): void
+    {
+        $this->assertExistingProfileCannotReceiveInvitation('admin');
+    }
+
+    public function test_existing_disabled_identity_cannot_receive_invitation(): void
+    {
+        $this->authenticateWithExistingRecipient(true, true);
+
+        Mail::shouldReceive('raw')->never();
+
+        $this->postJson('/api/admin/invitations', [
+            'email' => $this->email,
+        ])->assertStatus(409);
+    }
+
+    public function test_existing_unverified_identity_cannot_receive_invitation(): void
+    {
+        $this->authenticateWithExistingRecipient(false);
+
+        Mail::shouldReceive('raw')->never();
+
+        $this->postJson('/api/admin/invitations', [
+            'email' => $this->email,
+        ])->assertStatus(409);
+    }
+
+    public function test_existing_identity_can_receive_invitation_after_revocation(): void
+    {
+        $this->authenticateWithExistingRecipient();
+
+        config([
+            'bluepass_admin_invitations.rate_limits.recipient.resend_seconds' => 1,
+        ]);
+
+        $invite = $this->invitation();
+
+        $this->deleteJson('/api/admin/invitations/' . $invite['id'])
+            ->assertOk();
+
+        // Esperar a que termine el intervalo de reenvio.
+        sleep(2);
+
+        Mail::shouldReceive('raw')->once();
+
+        $response = $this->postJson('/api/admin/invitations', [
+            'email' => $this->email,
+        ])->assertCreated();
+
+        $this->assertNotSame(
+            $invite['id'],
+            $response->json('invitation.id')
+        );
+
+        $this->postJson('/api/auth/admin-invitations/validate', [
+            'token' => $invite['token'],
+        ])->assertStatus(410);
+    }
+
+    public function test_existing_identity_can_receive_invitation_after_expiration(): void
+    {
+        $this->authenticateWithExistingRecipient();
+
+        config([
+            'bluepass_admin_invitations.rate_limits.recipient.resend_seconds' => 1,
+        ]);
+
+        $invite = $this->invitation();
+
+        $this->firestore->collection('adminInvitations')
+            ->document($invite['id'])
+            ->update([
+                ['path' => 'expiresAt', 'value' => time() - 1],
+            ]);
+
+        // Esperar a que termine el intervalo de reenvio.
+        sleep(2);
+
+        Mail::shouldReceive('raw')->once();
+
+        $response = $this->postJson('/api/admin/invitations', [
+            'email' => $this->email,
+        ])->assertCreated();
+
+        $this->assertNotSame(
+            $invite['id'],
+            $response->json('invitation.id')
+        );
+
+        $this->postJson('/api/auth/admin-invitations/validate', [
+            'token' => $invite['token'],
+        ])->assertStatus(410);
+    }
+
+    public function test_existing_identity_can_complete_admin_registration(): void
+    {
+        $this->authenticateWithExistingRecipient();
+
+        $token = null;
+
+        Mail::shouldReceive('raw')
+            ->once()
+            ->withArgs(function ($body, $callback) use (&$token) {
+                if (preg_match('/#token=([a-f0-9]{64})/', $body, $match)) {
+                    $token = $match[1];
+                }
+
+                return is_callable($callback) && $token !== null;
+            });
+
+        $this->postJson('/api/admin/invitations', [
+            'email' => $this->email,
+        ])->assertCreated();
+
+        $this->assertNotNull($token);
+
+        $this->authenticate($this->recipientId, $this->email);
+
+        $this->postJson('/api/auth/admin-invitations/accept', [
+            'token' => $token,
+            'name' => 'Administrador recuperado',
+        ])->assertCreated()
+            ->assertJsonPath('user.role', 'admin')
+            ->assertJsonPath('user.status', 'active');
+
+        $profile = $this->firestore->collection('users')
+            ->document($this->recipientId)
+            ->snapshot();
+
+        $this->assertTrue($profile->exists());
+        $this->assertSame('admin', $profile->data()['role']);
+
+        $this->postJson('/api/auth/admin-invitations/accept', [
+            'token' => $token,
+            'name' => 'Segundo intento',
+        ])->assertStatus(410);
+    }
+
+
+    public function test_existing_email_with_different_uid_is_blocked(): void
+    {
+        $this->profile(
+            'another-registered-user',
+            'customer',
+            $this->email
+        );
+
+        $this->authenticateWithExistingRecipient();
+
+        Mail::shouldReceive('raw')->never();
+
+        $this->postJson('/api/admin/invitations', [
+            'email' => $this->email,
+        ])->assertStatus(409);
+    }
+
+    public function test_registered_email_without_auth_identity_is_blocked(): void
+    {
+        $this->profile(
+            'previous-registered-user',
+            'seller',
+            $this->email
+        );
+
+        $this->authenticate(
+            $this->adminId,
+            $this->adminId . '@example.com'
+        );
+
+        Mail::shouldReceive('raw')->never();
+
+        $this->postJson('/api/admin/invitations', [
+            'email' => $this->email,
+        ])->assertStatus(409);
+    }
+
+    public function test_email_registered_after_invitation_cannot_accept(): void
+    {
+        $invite = $this->invitation();
+
+        $this->profile(
+            'registered-after-invitation',
+            'customer',
+            $this->email
+        );
+
+        $this->authenticate(
+            $this->recipientId,
+            $this->email
+        );
+
+        $this->postJson('/api/auth/admin-invitations/accept', [
+            'token' => $invite['token'],
+            'name' => 'Administrador de prueba',
+        ])->assertStatus(409);
+
+        $this->assertFalse(
+            $this->firestore->collection('users')
+                ->document($this->recipientId)
+                ->snapshot()
+                ->exists()
+        );
+    }
+
+    public function test_invitation_bound_to_uid_rejects_other_identity(): void
+    {
+        $this->authenticateWithExistingRecipient();
+
+        $token = null;
+
+        Mail::shouldReceive('raw')
+            ->once()
+            ->withArgs(function ($body, $callback) use (&$token) {
+                if (preg_match('/#token=([a-f0-9]{64})/', $body, $match)) {
+                    $token = $match[1];
+                }
+
+                return is_callable($callback) && $token !== null;
+            });
+
+        $this->postJson('/api/admin/invitations', [
+            'email' => $this->email,
+        ])->assertCreated();
+
+        $this->assertNotNull($token);
+
+        $this->authenticate(
+            'different-recipient-uid',
+            $this->email
+        );
+
+        $this->postJson('/api/auth/admin-invitations/accept', [
+            'token' => $token,
+            'name' => 'Identidad diferente',
+        ])->assertStatus(403);
+
+        $this->assertFalse(
+            $this->firestore->collection('users')
+                ->document('different-recipient-uid')
+                ->snapshot()
+                ->exists()
+        );
+
+        $this->authenticate(
+            $this->recipientId,
+            $this->email
+        );
+
+        $response = $this->postJson('/api/auth/admin-invitations/accept', [
+            'token' => $token,
+            'name' => 'Administrador autorizado',
+        ]);
+
+
+        $response->assertCreated();
+    }
+
 }
