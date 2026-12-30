@@ -297,6 +297,7 @@ class EventCatalogController extends Controller
             'description' => $data['description'] ?? null,
             'category' => $data['category'] ?? null,
             'venue' => $data['venue'] ?? null,
+            'location' => \App\Services\EventLocationFormatter::format($data['location'] ?? null),
             'timezone' => $data['timezone'] ?? null,
             'date' => $this->formatDate(
                 $data['date'] ?? null
