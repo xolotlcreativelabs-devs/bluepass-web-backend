@@ -49,6 +49,7 @@ class EventController extends Controller
             'description',
             'category',
             'venue',
+            'location',
             'date',
             'endAt',
             'timezone',
@@ -67,6 +68,9 @@ class EventController extends Controller
 
         // Validar los datos del evento.
         $validator = Validator::make($request->all(), [
+            'location' => ['sometimes', 'nullable', 'array:address,placeId'],
+            'location.address' => ['nullable', 'string', 'max:500'],
+            'location.placeId' => ['nullable', 'string', 'max:512'],
             'name' => ['required', 'string', 'min:3', 'max:150'],
             'description' => ['required', 'string', 'min:10', 'max:5000'],
             'category' => ['required', 'string', 'min:2', 'max:80'],
@@ -93,6 +97,22 @@ class EventController extends Controller
         }
 
         $data = $validator->validated();
+
+        if (isset($data['location'])) {
+            $address = trim($data['location']['address'] ?? '');
+            $placeId = trim($data['location']['placeId'] ?? '');
+
+            $data['location'] = [
+                'address' => $address !== '' ? $address : null,
+                'placeId' => $placeId !== '' ? $placeId : null,
+            ];
+
+            if ($address === '' && $placeId === '') {
+                return response()->json([
+                    'message' => 'Debes proporcionar una ubicacion valida.',
+                ], 422);
+            }
+        }
 
         // Limpiar los campos de texto.
         foreach (['name', 'description', 'category', 'venue'] as $field) {
@@ -125,6 +145,7 @@ class EventController extends Controller
                 'description' => $data['description'],
                 'category' => $data['category'],
                 'venue' => $data['venue'],
+                'location' => $data['location'] ?? null,
                 'timezone' => $data['timezone'],
                 'imageUrl' => null,
                 'date' => isset($data['date'])
@@ -182,6 +203,7 @@ class EventController extends Controller
                     'description' => $event['description'],
                     'category' => $event['category'],
                     'venue' => $event['venue'],
+                    'location' => $event['location'] ?? null,
                     'timezone' => $event['timezone'],
                     'date' => $data['date'] ?? null,
                     'endAt' => $data['endAt'] ?? null,
@@ -242,6 +264,7 @@ class EventController extends Controller
             'description',
             'category',
             'venue',
+            'location',
             'date',
             'endAt',
             'timezone',
@@ -266,6 +289,9 @@ class EventController extends Controller
 
         // Validar únicamente los campos enviados.
         $validator = Validator::make($request->all(), [
+            'location' => ['sometimes', 'nullable', 'array:address,placeId'],
+            'location.address' => ['nullable', 'string', 'max:500'],
+            'location.placeId' => ['nullable', 'string', 'max:512'],
             'name' => [
                 'sometimes', 'required', 'string', 'min:3', 'max:150',
             ],
@@ -295,6 +321,22 @@ class EventController extends Controller
         }
 
         $data = $validator->validated();
+
+        if (isset($data['location'])) {
+            $address = trim($data['location']['address'] ?? '');
+            $placeId = trim($data['location']['placeId'] ?? '');
+
+            $data['location'] = [
+                'address' => $address !== '' ? $address : null,
+                'placeId' => $placeId !== '' ? $placeId : null,
+            ];
+
+            if ($address === '' && $placeId === '') {
+                return response()->json([
+                    'message' => 'Debes proporcionar una ubicacion valida.',
+                ], 422);
+            }
+        }
 
         // Limpiar los campos de texto enviados.
         foreach (['name', 'description', 'category', 'venue'] as $field) {

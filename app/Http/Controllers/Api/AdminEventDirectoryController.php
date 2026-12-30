@@ -441,6 +441,7 @@ class AdminEventDirectoryController extends Controller
             ),
             'category' => $this->safeString($event['category'] ?? null),
             'venue' => $this->safeString($event['venue'] ?? null),
+            'location' => \App\Services\EventLocationFormatter::format($event['location'] ?? null),
             'timezone' => $this->safeString($event['timezone'] ?? null),
             'status' => $this->safeString($event['status'] ?? null),
             'visibility' => $this->safeString(

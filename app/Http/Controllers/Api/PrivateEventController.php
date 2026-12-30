@@ -606,6 +606,9 @@ class PrivateEventController extends Controller
                 $event['category'] ?? null
             ),
             'venue' => $this->safeString($event['venue'] ?? null),
+            'location' => \App\Services\EventLocationFormatter::format(
+                $event['location'] ?? null
+            ),
             'timezone' => $this->safeString(
                 $event['timezone'] ?? null
             ),
