@@ -327,6 +327,139 @@ class SeatMapInventoryGenerationTest extends TestCase
         );
     }
 
+    public function test_generated_sale_periods_can_be_updated(): void
+    {
+        $this->assertSame(200, $this->generate()['code']);
+
+        $before = $this->configRef()->snapshot()->data();
+
+        $prices = [];
+
+        foreach ($before['categories'] as $category) {
+            $prices[] = [
+                'categoryId' => $category['categoryId'],
+                'price' => $category['price'],
+                'description' => $category['description'] ?? '',
+                'saleStartAt' => $this->date('+3 days'),
+                'saleEndAt' => $this->date('+28 days'),
+            ];
+        }
+
+        $result = app(SeatMapCommercialService::class)->save(
+            $this->firestore,
+            $this->uid,
+            $this->eventId,
+            [
+                'revision' => $before['revision'],
+                'mapRevision' => $before['mapRevision'],
+                'mode' => $before['mode'],
+                'prices' => $prices,
+            ]
+        );
+
+        // Incomplete inventory must remain protected.
+        $this->assertSame(409, $result['code']);
+        $this->assertSame(
+            $before['revision'],
+            $this->configRef()->snapshot()->data()['revision']
+        );
+        $this->assertSame(2, $this->ticketCount());
+    }
+
+    public function test_ready_inventory_sale_periods_update(): void
+    {
+        $this->assertSame(200, $this->generate()['code']);
+        $this->generateSeats();
+
+        $before = $this->configRef()->snapshot()->data();
+        $manifest = $this->manifestRef()->snapshot()->data();
+
+        $this->assertSame('ready', $manifest['status']);
+
+        $start = $this->date('+3 days');
+        $end = $this->date('+28 days');
+
+        $prices = [];
+
+        foreach ($before['categories'] as $category) {
+            $prices[] = [
+                'categoryId' => $category['categoryId'],
+                'price' => $category['price'],
+                'description' => $category['description'] ?? '',
+                'saleStartAt' => $start,
+                'saleEndAt' => $end,
+            ];
+        }
+
+        $result = app(SeatMapCommercialService::class)->save(
+            $this->firestore,
+            $this->uid,
+            $this->eventId,
+            [
+                'revision' => $before['revision'],
+                'mapRevision' => $before['mapRevision'],
+                'mode' => $before['mode'],
+                'prices' => $prices,
+            ]
+        );
+
+        $this->assertSame(
+            200,
+            $result['code'],
+            json_encode($result)
+        );
+
+        $after = $this->configRef()->snapshot()->data();
+        $updatedManifest = $this->manifestRef()->snapshot()->data();
+
+        $this->assertSame(
+            $before['revision'] + 1,
+            $after['revision']
+        );
+
+        $this->assertSame(
+            $after['revision'],
+            $updatedManifest['configurationRevision']
+        );
+
+        $this->assertSame(
+            $before['capacity'],
+            $after['capacity']
+        );
+
+        $this->assertTrue($after['inventoryGenerated']);
+        $this->assertFalse($updatedManifest['salesEnabled']);
+
+        $this->assertSame(2, $this->ticketCount());
+
+        $this->assertSame(
+            200,
+            iterator_count(
+                $this->eventRef()
+                    ->collection('seats')
+                    ->documents()
+            )
+        );
+
+        foreach ($this->eventRef()->collection('ticketTypes')->documents() as $ticket) {
+            $data = $ticket->data();
+
+            $this->assertSame('inactive', $data['status']);
+            $this->assertSame(0, $data['sold']);
+            $this->assertSame(0, $data['reserved']);
+
+            $this->assertSame(
+                (new DateTimeImmutable($start))->getTimestamp(),
+                $data['saleStartAt']->get()->getTimestamp()
+            );
+
+            $this->assertSame(
+                (new DateTimeImmutable($end))->getTimestamp(),
+                $data['saleEndAt']->get()->getTimestamp()
+            );
+        }
+    }
+
     public function test_inventory_can_be_generated(): void
     {
         $result = $this->generate();
