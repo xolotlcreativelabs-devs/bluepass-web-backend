@@ -393,6 +393,87 @@ class EventControllerTest extends TestCase
             ->assertStatus(409);
     }
 
+    public function test_commercial_inventory_allows_date_update(): void
+    {
+        $this->mockUser('seller', 'update-commercial-ready');
+
+        $this->withToken('token-ficticio')
+            ->patchJson('/api/events/evento-prueba', [
+                'date' => '2027-05-20T19:00:00-06:00',
+            ])
+            ->assertStatus(200)
+            ->assertJsonPath(
+                'event.date',
+                '2027-05-20T19:00:00-06:00'
+            );
+    }
+
+    public function test_commercial_inventory_rejects_published_event_date_update(): void
+    {
+        $this->mockUser('seller', 'update-commercial-published');
+
+        $this->withToken('token-ficticio')
+            ->patchJson('/api/events/evento-prueba', [
+                'date' => '2027-05-20T19:00:00-06:00',
+            ])
+            ->assertStatus(409);
+    }
+
+    public function test_commercial_inventory_rejects_enabled_sales(): void
+    {
+        $this->mockUser('seller', 'update-commercial-sales');
+
+        $this->withToken('token-ficticio')
+            ->patchJson('/api/events/evento-prueba', [
+                'date' => '2027-05-20T19:00:00-06:00',
+            ])
+            ->assertStatus(409);
+    }
+
+    public function test_commercial_inventory_rejects_timezone_update(): void
+    {
+        $this->mockUser('seller', 'update-commercial-timezone');
+
+        $this->withToken('token-ficticio')
+            ->patchJson('/api/events/evento-prueba', [
+                'timezone' => 'America/Cancun',
+            ])
+            ->assertStatus(409);
+    }
+
+    public function test_commercial_inventory_rejects_incompatible_sale_period(): void
+    {
+        $this->mockUser('seller', 'update-commercial-period');
+
+        $this->withToken('token-ficticio')
+            ->patchJson('/api/events/evento-prueba', [
+                'date' => '2027-05-20T19:00:00-06:00',
+            ])
+            ->assertStatus(422);
+    }
+
+    public function test_commercial_inventory_rejects_sold_tickets(): void
+    {
+        $this->mockUser('seller', 'update-commercial-sold');
+
+        $this->withToken('token-ficticio')
+            ->patchJson('/api/events/evento-prueba', [
+                'date' => '2027-05-20T19:00:00-06:00',
+            ])
+            ->assertStatus(409);
+    }
+
+    public function test_commercial_inventory_rejects_reserved_tickets(): void
+    {
+        $this->mockUser('seller', 'update-commercial-reserved');
+
+        $this->withToken('token-ficticio')
+            ->patchJson('/api/events/evento-prueba', [
+                'date' => '2027-05-20T19:00:00-06:00',
+            ])
+            ->assertStatus(409);
+    }
+
     private function eventData(): array
     {
         return [
@@ -676,11 +757,14 @@ class EventControllerTest extends TestCase
         $start = null;
         $end = null;
 
-        if (in_array(
-            $action,
-            ['update-invalid-end', 'update-valid-date'],
-            true
-        )) {
+        if (
+            str_starts_with($action, 'update-commercial-') ||
+            in_array(
+                $action,
+                ['update-invalid-end', 'update-valid-date'],
+                true
+            )
+        ) {
             $start = new Timestamp(
                 new DateTimeImmutable('2027-05-20T20:00:00-06:00')
             );
@@ -710,7 +794,7 @@ class EventControllerTest extends TestCase
                     'timezone' => 'America/Mexico_City',
                     'date' => $start,
                     'endAt' => $end,
-                    'status' => 'draft',
+                    'status' => $action === 'update-commercial-published' ? 'published' : 'draft',
                 ]);
         }
 
@@ -743,15 +827,14 @@ class EventControllerTest extends TestCase
             ->with($document)
             ->andReturn($snapshot);
 
-        if (in_array(
-            $action,
-            [
-                'update-invalid-end',
-                'update-valid-date',
-                'update-commercial-locked',
-            ],
-            true
-        )) {
+        if (
+            str_starts_with($action, 'update-commercial-') ||
+            in_array(
+                $action,
+                ['update-invalid-end', 'update-valid-date'],
+                true
+            )
+        ) {
             $inventoryCollection = Mockery::mock(
                 CollectionReference::class
             );
@@ -782,13 +865,79 @@ class EventControllerTest extends TestCase
             $inventorySnapshot->shouldReceive('exists')
                 ->once()
                 ->andReturn(
-                    $action === 'update-commercial-locked'
+                    str_starts_with($action, 'update-commercial-')
                 );
+        }
+
+        if (str_starts_with($action, 'update-commercial-')) {
+            $inventorySnapshot->shouldReceive('data')
+                ->once()
+                ->andReturn([
+                    'status' => $action === 'update-commercial-locked'
+                        ? 'prepared'
+                        : 'ready',
+                    'salesEnabled' => $action === 'update-commercial-sales',
+                    'seatsGenerated' => $action !== 'update-commercial-locked',
+                    'configurationRevision' => 1,
+                    'ticketTypes' => [
+                        ['ticketTypeId' => 'map-prueba'],
+                    ],
+                ]);
+
+            $earlyRejection = in_array($action, [
+                'update-commercial-locked',
+                'update-commercial-published',
+                'update-commercial-sales',
+                'update-commercial-timezone',
+            ], true);
+
+            if (!$earlyRejection) {
+                $this->mockCommercialChild(
+                    $document,
+                    $transaction,
+                    'accessConfigurations',
+                    'draft',
+                    [
+                        'inventoryGenerated' => true,
+                        'revision' => 1,
+                        'categories' => [
+                            [
+                                'saleStartAt' => '2027-05-01T10:00:00-06:00',
+                                'saleEndAt' => $action === 'update-commercial-period'
+                                    ? '2027-05-20T19:30:00-06:00'
+                                    : '2027-05-20T18:00:00-06:00',
+                            ],
+                        ],
+                    ]
+                );
+
+                $this->mockCommercialChild(
+                    $document,
+                    $transaction,
+                    'seatMaps',
+                    'published',
+                    null
+                );
+
+                if ($action !== 'update-commercial-period') {
+                    $this->mockCommercialChild(
+                        $document,
+                        $transaction,
+                        'ticketTypes',
+                        'map-prueba',
+                        [
+                            'status' => 'inactive',
+                            'sold' => $action === 'update-commercial-sold' ? 1 : 0,
+                            'reserved' => $action === 'update-commercial-reserved' ? 1 : 0,
+                        ]
+                    );
+                }
+            }
         }
 
         $canUpdate = in_array(
             $action,
-            ['update-own', 'update-admin', 'update-valid-date'],
+            ['update-own', 'update-admin', 'update-valid-date', 'update-commercial-ready'],
             true
         );
 
@@ -831,7 +980,7 @@ class EventControllerTest extends TestCase
                                 return false;
                             }
 
-                            if ($action === 'update-valid-date') {
+                            if (in_array($action, ['update-valid-date', 'update-commercial-ready'], true)) {
                                 return ($updates[0]['path'] ?? null) === 'date'
                                     && ($updates[0]['value'] ?? null) instanceof Timestamp
                                     && $updates[0]['value']->get() ==
@@ -847,7 +996,7 @@ class EventControllerTest extends TestCase
                     )
                 );
 
-            $changedField = $action === 'update-valid-date'
+            $changedField = in_array($action, ['update-valid-date', 'update-commercial-ready'], true)
                 ? 'date'
                 : 'name';
 
@@ -895,4 +1044,44 @@ class EventControllerTest extends TestCase
                 }
             );
     }
+
+    private function mockCommercialChild(
+        $parent,
+        $transaction,
+        string $collectionName,
+        string $documentId,
+        ?array $data
+    ): void {
+        $collection = Mockery::mock(CollectionReference::class);
+        $document = Mockery::mock(DocumentReference::class);
+        $snapshot = Mockery::mock(DocumentSnapshot::class);
+
+        $parent->shouldReceive('collection')
+            ->once()
+            ->with($collectionName)
+            ->andReturn($collection);
+
+        $collection->shouldReceive('document')
+            ->once()
+            ->with($documentId)
+            ->andReturn($document);
+
+        $transaction->shouldReceive('snapshot')
+            ->once()
+            ->with($document)
+            ->andReturn($snapshot);
+
+        $snapshot->shouldReceive('exists')
+            ->once()
+            ->andReturn($data !== null);
+
+        if ($data !== null) {
+            $snapshot->shouldReceive('data')
+                ->once()
+                ->andReturn($data);
+        } else {
+            $snapshot->shouldNotReceive('data');
+        }
+    }
+
 }

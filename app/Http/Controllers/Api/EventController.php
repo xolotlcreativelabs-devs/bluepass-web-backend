@@ -416,11 +416,163 @@ class EventController extends Controller
                         );
 
                         if ($inventory->exists()) {
-                            return [
+                            $manifest = $inventory->data();
+
+                            $conflict = [
                                 'code' => 409,
                                 'message' =>
-                                    'No puedes modificar las fechas de un evento con inventario comercial generado.',
+                                    'Solo puedes cambiar las fechas de un evento en borrador con inventario listo y sin ventas habilitadas.',
                             ];
+
+                            if (
+                                ($event['status'] ?? null) !== 'draft' ||
+                                ($manifest['status'] ?? null) !== 'ready' ||
+                                ($manifest['salesEnabled'] ?? null) !== false ||
+                                ($manifest['seatsGenerated'] ?? null) !== true
+                            ) {
+                                return $conflict;
+                            }
+
+                            if (
+                                array_key_exists('timezone', $data) &&
+                                $data['timezone'] !== ($event['timezone'] ?? null)
+                            ) {
+                                return [
+                                    'code' => 409,
+                                    'message' =>
+                                        'La zona horaria permanece protegida.',
+                                ];
+                            }
+
+                            $configuration = $transaction->snapshot(
+                                $document
+                                    ->collection('accessConfigurations')
+                                    ->document('draft')
+                            );
+
+                            if (!$configuration->exists()) {
+                                return $conflict;
+                            }
+
+                            $commercial = $configuration->data();
+
+                            if (
+                                ($commercial['inventoryGenerated'] ?? null) !== true ||
+                                ($commercial['revision'] ?? null) !==
+                                    ($manifest['configurationRevision'] ?? null) ||
+                                empty($commercial['categories']) ||
+                                empty($manifest['ticketTypes'])
+                            ) {
+                                return $conflict;
+                            }
+
+                            $published = $transaction->snapshot(
+                                $document
+                                    ->collection('seatMaps')
+                                    ->document('published')
+                            );
+
+                            if ($published->exists()) {
+                                return $conflict;
+                            }
+
+                            $newStart = $data['date'] ?? ($event['date'] ?? null);
+                            $newEnd = $data['endAt'] ?? ($event['endAt'] ?? null);
+
+                            if ($newStart instanceof Timestamp) {
+                                $newStart = $newStart->get();
+                            }
+
+                            if ($newEnd instanceof Timestamp) {
+                                $newEnd = $newEnd->get();
+                            }
+
+                            if ($newStart instanceof DateTimeInterface) {
+                                $newStart = $newStart->format(DateTimeInterface::ATOM);
+                            }
+
+                            if ($newEnd instanceof DateTimeInterface) {
+                                $newEnd = $newEnd->format(DateTimeInterface::ATOM);
+                            }
+
+                            if (
+                                !is_string($newStart) ||
+                                !is_string($newEnd) ||
+                                trim($newStart) === '' ||
+                                trim($newEnd) === ''
+                            ) {
+                                return $conflict;
+                            }
+
+                            $eventStart = new DateTimeImmutable($newStart);
+                            $eventEnd = new DateTimeImmutable($newEnd);
+
+                            if (
+                                $eventEnd <= $eventStart ||
+                                $eventStart <= new DateTimeImmutable('now')
+                            ) {
+                                return [
+                                    'code' => 422,
+                                    'message' =>
+                                        'El evento debe comenzar en el futuro y finalizar despues de su inicio.',
+                                ];
+                            }
+
+                            foreach ($commercial['categories'] as $category) {
+                                $saleStart = $category['saleStartAt'] ?? null;
+                                $saleEnd = $category['saleEndAt'] ?? null;
+
+                                if (
+                                    !is_string($saleStart) ||
+                                    !is_string($saleEnd) ||
+                                    trim($saleStart) === '' ||
+                                    trim($saleEnd) === ''
+                                ) {
+                                    return $conflict;
+                                }
+
+                                $saleStartDate = new DateTimeImmutable($saleStart);
+                                $saleEndDate = new DateTimeImmutable($saleEnd);
+
+                                if (
+                                    $saleEndDate <= $saleStartDate ||
+                                    $saleEndDate > $eventStart
+                                ) {
+                                    return [
+                                        'code' => 422,
+                                        'message' =>
+                                            'Ajusta primero los periodos de venta en el paso 4. Deben finalizar antes del inicio del evento.',
+                                    ];
+                                }
+                            }
+
+                            foreach ($manifest['ticketTypes'] as $link) {
+                                $ticketId = $link['ticketTypeId'] ?? null;
+
+                                if (!is_string($ticketId) || $ticketId === '') {
+                                    return $conflict;
+                                }
+
+                                $ticket = $transaction->snapshot(
+                                    $document
+                                        ->collection('ticketTypes')
+                                        ->document($ticketId)
+                                );
+
+                                if (!$ticket->exists()) {
+                                    return $conflict;
+                                }
+
+                                $ticketData = $ticket->data();
+
+                                if (
+                                    ($ticketData['status'] ?? null) !== 'inactive' ||
+                                    ($ticketData['sold'] ?? null) !== 0 ||
+                                    ($ticketData['reserved'] ?? null) !== 0
+                                ) {
+                                    return $conflict;
+                                }
+                            }
                         }
                     }
 
