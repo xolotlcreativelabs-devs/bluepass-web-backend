@@ -199,6 +199,26 @@ Route::middleware([
     $controller =
         \App\Http\Controllers\Api\CustomerSeatMapController::class;
 
+    // BLUEPASS_COMMERCIAL_RESERVATION_READ_ROUTES
+
+    $reservationController =
+        \App\Http\Controllers\Api\CustomerSeatReservationController::class;
+
+    Route::get(
+        '/seat-reservations',
+        [$reservationController, 'index']
+    );
+
+    Route::get(
+        '/events/{eventId}/seat-reservations/by-idempotency-key',
+        [$reservationController, 'byIdempotencyKey']
+    );
+
+    Route::get(
+        '/events/{eventId}/seat-reservations/{reservationId}',
+        [$reservationController, 'show']
+    );
+
     Route::post(
         '/events/{eventId}/seat-reservations',
         [$controller, 'reserve']
