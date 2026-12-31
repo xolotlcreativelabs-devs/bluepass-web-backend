@@ -7872,4 +7872,660 @@ class SeatMapInventoryGenerationTest extends TestCase
         );
     }
 
+
+
+    public function test_commercial_recovery_read_only(): void
+    {
+        $this->withCommercialCheckoutFixture(
+            function (array $fixture): void {
+                $created = $this->createCommercialCheckoutReservation(
+                    $fixture
+                );
+
+                $this->assertSame(
+                    201,
+                    $created['code'],
+                    json_encode($created)
+                );
+
+                $before = $fixture['reservationRef']
+                    ->snapshot()->data();
+
+                $seatRef = $this->eventRef()
+                    ->collection('seats')
+                    ->document($fixture['seatId']);
+
+                $ticketRef = $this->eventRef()
+                    ->collection('ticketTypes')
+                    ->document($fixture['numberedTypeId']);
+
+                $seatBefore = $seatRef->snapshot()->data();
+                $ticketBefore = $ticketRef->snapshot()->data();
+
+                $controller = app(
+                    \App\Http\Controllers\Api\CustomerSeatReservationController::class
+                );
+
+                $request = \Illuminate\Http\Request::create(
+                    '/api/seat-reservations',
+                    'GET'
+                );
+
+                $request->attributes->set(
+                    'firebase_uid',
+                    $fixture['customer']
+                );
+
+                $request->attributes->set(
+                    'firebase_role',
+                    'customer'
+                );
+
+                $response = $controller->show(
+                    $request,
+                    $this->eventId,
+                    $fixture['reservationId'],
+                    $this->firestore
+                );
+
+                $this->assertSame(
+                    200,
+                    $response->getStatusCode(),
+                    $response->getContent()
+                );
+
+                $body = $response->getData(true);
+                $reservation = $body['reservation'];
+
+                $this->assertSame(
+                    $fixture['reservationId'],
+                    $reservation['id']
+                );
+
+                $this->assertSame(
+                    'active',
+                    $reservation['status']
+                );
+
+                $this->assertTrue($reservation['canContinue']);
+
+                $this->assertSame(
+                    $fixture['seatId'],
+                    $reservation['items'][0]['seatIds'][0]
+                );
+
+                $this->assertSame(
+                    $before['items'][0]['unitPrice'],
+                    $reservation['subtotal']
+                );
+
+                $request->headers->set(
+                    'Idempotency-Key',
+                    $fixture['reservationKey']
+                );
+
+                $recovered = $controller->byIdempotencyKey(
+                    $request,
+                    $this->eventId,
+                    $this->firestore
+                );
+
+                $this->assertSame(
+                    200,
+                    $recovered->getStatusCode(),
+                    $recovered->getContent()
+                );
+
+                $this->assertSame(
+                    $reservation,
+                    $recovered->getData(true)['reservation']
+                );
+
+                $list = $controller->index(
+                    $request,
+                    $this->firestore
+                );
+
+                $this->assertSame(
+                    200,
+                    $list->getStatusCode(),
+                    $list->getContent()
+                );
+
+                $this->assertContains(
+                    $fixture['reservationId'],
+                    array_column(
+                        $list->getData(true)['reservations'],
+                        'id'
+                    )
+                );
+
+                $this->assertEquals(
+                    $before,
+                    $fixture['reservationRef']->snapshot()->data()
+                );
+
+                $this->assertEquals(
+                    $seatBefore,
+                    $seatRef->snapshot()->data()
+                );
+
+                $this->assertEquals(
+                    $ticketBefore,
+                    $ticketRef->snapshot()->data()
+                );
+
+                $request->headers->remove('Idempotency-Key');
+
+                $invalidKey = $controller->byIdempotencyKey(
+                    $request,
+                    $this->eventId,
+                    $this->firestore
+                );
+
+                $this->assertSame(
+                    422,
+                    $invalidKey->getStatusCode()
+                );
+
+                $request->headers->set(
+                    'Idempotency-Key',
+                    'nonexistent-reservation-key'
+                );
+
+                $missing = $controller->byIdempotencyKey(
+                    $request,
+                    $this->eventId,
+                    $this->firestore
+                );
+
+                $this->assertSame(
+                    404,
+                    $missing->getStatusCode()
+                );
+
+                $request->attributes->set(
+                    'firebase_role',
+                    'seller'
+                );
+
+                $forbidden = $controller->show(
+                    $request,
+                    $this->eventId,
+                    $fixture['reservationId'],
+                    $this->firestore
+                );
+
+                $this->assertSame(
+                    403,
+                    $forbidden->getStatusCode()
+                );
+
+                $request->attributes->remove('firebase_uid');
+
+                $unauthenticated = $controller->index(
+                    $request,
+                    $this->firestore
+                );
+
+                $this->assertSame(
+                    401,
+                    $unauthenticated->getStatusCode()
+                );
+            }
+        );
+    }
+
+    public function test_commercial_recovery_expired_reservation(): void
+    {
+        $this->withCommercialCheckoutFixture(
+            function (array $fixture): void {
+                $created = $this->createCommercialCheckoutReservation(
+                    $fixture
+                );
+
+                $this->assertSame(
+                    201,
+                    $created['code'],
+                    json_encode($created)
+                );
+
+                $fixture['reservationRef']->update([
+                    [
+                        'path' => 'expiresAt',
+                        'value' => new \Google\Cloud\Core\Timestamp(
+                            new \DateTimeImmutable('-1 minute')
+                        ),
+                    ],
+                ]);
+
+                $before = $fixture['reservationRef']
+                    ->snapshot()->data();
+
+                $request = \Illuminate\Http\Request::create(
+                    '/api/seat-reservations',
+                    'GET'
+                );
+
+                $request->attributes->set(
+                    'firebase_uid',
+                    $fixture['customer']
+                );
+
+                $request->attributes->set(
+                    'firebase_role',
+                    'customer'
+                );
+
+                $controller = app(
+                    \App\Http\Controllers\Api\CustomerSeatReservationController::class
+                );
+
+                $response = $controller->show(
+                    $request,
+                    $this->eventId,
+                    $fixture['reservationId'],
+                    $this->firestore
+                );
+
+                $this->assertSame(
+                    200,
+                    $response->getStatusCode(),
+                    $response->getContent()
+                );
+
+                $reservation = $response
+                    ->getData(true)['reservation'];
+
+                $this->assertSame(
+                    'expired',
+                    $reservation['status']
+                );
+
+                $this->assertSame(
+                    'active',
+                    $reservation['storedStatus']
+                );
+
+                $this->assertFalse(
+                    $reservation['canContinue']
+                );
+
+                $this->assertEquals(
+                    $before,
+                    $fixture['reservationRef']->snapshot()->data()
+                );
+            }
+        );
+    }
+
+
+
+    public function test_commercial_recovery_ownership_and_pagination(): void
+    {
+        $this->withCommercialCheckoutFixture(
+            function (array $fixture): void {
+                $created = $this->createCommercialCheckoutReservation(
+                    $fixture
+                );
+
+                $this->assertSame(201, $created['code']);
+
+                $controller = app(
+                    \App\Http\Controllers\Api\CustomerSeatReservationController::class
+                );
+
+                $otherUid = $fixture['customer'] . '-other';
+
+                $this->createUser($otherUid, 'customer');
+
+                $request = \Illuminate\Http\Request::create(
+                    '/api/seat-reservations',
+                    'GET'
+                );
+
+                $request->attributes->set('firebase_uid', $otherUid);
+                $request->attributes->set('firebase_role', 'customer');
+
+                $request->headers->set(
+                    'Idempotency-Key',
+                    $fixture['reservationKey']
+                );
+
+                $foreign = $controller->show(
+                    $request,
+                    $this->eventId,
+                    $fixture['reservationId'],
+                    $this->firestore
+                );
+
+                $this->assertSame(404, $foreign->getStatusCode());
+
+                $foreignKey = $controller->byIdempotencyKey(
+                    $request,
+                    $this->eventId,
+                    $this->firestore
+                );
+
+                $this->assertSame(404, $foreignKey->getStatusCode());
+
+                $foreignList = $controller->index(
+                    $request,
+                    $this->firestore
+                );
+
+                $this->assertSame(200, $foreignList->getStatusCode());
+
+                $this->assertSame(
+                    [],
+                    $foreignList->getData(true)['reservations']
+                );
+
+                $request->query->set(
+                    'cursor',
+                    $this->eventId . ':' . $fixture['reservationId']
+                );
+
+                $foreignCursor = $controller->index(
+                    $request,
+                    $this->firestore
+                );
+
+                $this->assertSame(
+                    422,
+                    $foreignCursor->getStatusCode()
+                );
+
+                $request->query->remove('cursor');
+
+                $request->attributes->set(
+                    'firebase_uid',
+                    $fixture['customer']
+                );
+
+                $original = $fixture['reservationRef']
+                    ->snapshot()->data();
+
+                $extraId = hash(
+                    'sha256',
+                    'seat-map:' . $fixture['customer'] . ':recovery-extra'
+                );
+
+                $extraRef = $this->eventRef()
+                    ->collection('reservations')
+                    ->document($extraId);
+
+                try {
+                    $extra = $original;
+
+                    $extra['createdAt'] =
+                        new \Google\Cloud\Core\Timestamp(
+                            new \DateTimeImmutable('-1 day')
+                        );
+
+                    $extra['status'] = 'cancelled';
+
+                    $extraRef->set($extra);
+
+                    $request->query->set('limit', '1');
+
+                    $first = $controller->index(
+                        $request,
+                        $this->firestore
+                    );
+
+                    $this->assertSame(
+                        200,
+                        $first->getStatusCode(),
+                        $first->getContent()
+                    );
+
+                    $page = $first->getData(true);
+
+                    $this->assertCount(1, $page['reservations']);
+                    $this->assertTrue($page['pagination']['hasMore']);
+
+                    $this->assertSame(
+                        $fixture['reservationId'],
+                        $page['reservations'][0]['id']
+                    );
+
+                    $request->query->set(
+                        'cursor',
+                        $page['pagination']['nextCursor']
+                    );
+
+                    $second = $controller->index(
+                        $request,
+                        $this->firestore
+                    );
+
+                    $this->assertSame(
+                        200,
+                        $second->getStatusCode(),
+                        $second->getContent()
+                    );
+
+                    $pageTwo = $second->getData(true);
+
+                    $this->assertCount(1, $pageTwo['reservations']);
+
+                    $this->assertSame(
+                        $extraId,
+                        $pageTwo['reservations'][0]['id']
+                    );
+
+                    $this->assertFalse(
+                        $pageTwo['pagination']['hasMore']
+                    );
+
+                    $this->assertNull(
+                        $pageTwo['pagination']['nextCursor']
+                    );
+
+                    $request->query->remove('cursor');
+                    $request->query->remove('limit');
+
+                    foreach (['cancelled', 'confirmed'] as $status) {
+                        $extraRef->update([
+                            [
+                                'path' => 'status',
+                                'value' => $status,
+                            ],
+                        ]);
+
+                        $detail = $controller->show(
+                            $request,
+                            $this->eventId,
+                            $extraId,
+                            $this->firestore
+                        );
+
+                        $this->assertSame(
+                            200,
+                            $detail->getStatusCode(),
+                            $detail->getContent()
+                        );
+
+                        $data = $detail->getData(true)['reservation'];
+
+                        $this->assertSame($status, $data['status']);
+                        $this->assertFalse($data['canContinue']);
+                    }
+
+                    $request->query->set('limit', '51');
+
+                    $invalidLimit = $controller->index(
+                        $request,
+                        $this->firestore
+                    );
+
+                    $this->assertSame(
+                        422,
+                        $invalidLimit->getStatusCode()
+                    );
+
+                    $this->assertEquals(
+                        $original,
+                        $fixture['reservationRef']->snapshot()->data()
+                    );
+
+                } finally {
+                    $extraRef->delete();
+                }
+            }
+        );
+    }
+
+
+
+    public function test_commercial_recovery_http(): void
+    {
+        $this->withCommercialHttpFixture(
+            function (
+                string $customer,
+                string $other,
+                array $headers
+            ): void {
+                $items = $this->commercialHttpSelection();
+
+                $created = $this->commercialHttpReserve(
+                    $headers,
+                    $items
+                );
+
+                $created->assertCreated();
+
+                $id = $created->json('reservation.id');
+
+                $base = $this->customerSeatApiPath(
+                    'seat-reservations'
+                );
+
+                $ref = $this->eventRef()
+                    ->collection('reservations')
+                    ->document($id);
+
+                $original = $ref->snapshot()->data();
+
+                $key = 'commercial-reservation-http';
+
+                $this->get($base . '/' . $id, $headers)
+                    ->assertOk()
+                    ->assertJsonPath('reservation.id', $id)
+                    ->assertJsonPath('reservation.status', 'active')
+                    ->assertJsonPath('reservation.quantity', 3)
+                    ->assertJsonPath('reservation.generalQuantity', 2)
+                    ->assertJsonPath('reservation.numberedQuantity', 1)
+                    ->assertJsonPath('reservation.canContinue', true);
+
+                $this->get(
+                    $base . '/by-idempotency-key',
+                    array_merge($headers, [
+                        'Idempotency-Key' => $key,
+                    ])
+                )->assertOk()
+                    ->assertJsonPath('reservation.id', $id);
+
+                $this->get('/api/seat-reservations', $headers)
+                    ->assertOk()
+                    ->assertJsonFragment(['id' => $id]);
+
+                $extraKey = 'commercial-reservation-second';
+
+                $extraId = hash(
+                    'sha256',
+                    'seat-map:' . $customer . ':' . $extraKey
+                );
+
+                $extraRef = $this->eventRef()
+                    ->collection('reservations')
+                    ->document($extraId);
+
+                try {
+                    $extra = $original;
+                    $extra['channel'] = 'presencial';
+
+                    $extra['createdAt'] =
+                        new \Google\Cloud\Core\Timestamp(
+                            new \DateTimeImmutable('+1 minute')
+                        );
+
+                    $extraRef->set($extra);
+
+                    $extraBefore = $extraRef->snapshot()->data();
+
+                    $this->get(
+                        $base . '/' . $extraId,
+                        $headers
+                    )->assertNotFound();
+
+                    $this->get(
+                        $base . '/by-idempotency-key',
+                        array_merge($headers, [
+                            'Idempotency-Key' => $extraKey,
+                        ])
+                    )->assertNotFound();
+
+                    $page = $this->get(
+                        '/api/seat-reservations?limit=1',
+                        $headers
+                    )->assertOk()
+                        ->assertJsonCount(0, 'reservations')
+                        ->assertJsonPath(
+                            'pagination.hasMore',
+                            true
+                        );
+
+                    $cursor = $page->json(
+                        'pagination.nextCursor'
+                    );
+
+                    $this->assertNotEmpty($cursor);
+
+                    $this->get(
+                        '/api/seat-reservations?limit=1&cursor=' .
+                            rawurlencode($cursor),
+                        $headers
+                    )->assertOk()
+                        ->assertJsonPath(
+                            'reservations.0.id',
+                            $id
+                        )
+                        ->assertJsonPath(
+                            'pagination.hasMore',
+                            false
+                        );
+
+                    $this->assertEquals(
+                        $extraBefore,
+                        $extraRef->snapshot()->data()
+                    );
+
+                    $this->assertEquals(
+                        $original,
+                        $ref->snapshot()->data()
+                    );
+
+                } finally {
+                    $extraRef->delete();
+                }
+
+                $otherHeaders =
+                    $this->authenticateCommercialHttp($other);
+
+                $this->get(
+                    $base . '/' . $id,
+                    $otherHeaders
+                )->assertNotFound();
+
+                $this->get(
+                    '/api/seat-reservations',
+                    $otherHeaders
+                )->assertOk()
+                    ->assertJsonCount(0, 'reservations');
+            }
+        );
+    }
+
 }
